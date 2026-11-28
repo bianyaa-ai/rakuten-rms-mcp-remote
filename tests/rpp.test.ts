@@ -180,6 +180,115 @@ describe('RPP tools on /mcp', () => {
     });
   });
 
+  const call = async (
+    rpc: (m: string, p?: unknown) => Promise<RpcResult>,
+    args: Record<string, unknown>,
+  ) => rpc('tools/call', { name: 'rpp_csv_analyze', arguments: args });
+  const body = (r: RpcResult) => r.content?.[0]?.text ?? '';
+
+  it('tools/list publishes columnMap as an optional object with no required keys', async () => {
+    await withServer(async (rpc) => {
+      const tool = ((await rpc('tools/list')) as unknown as {
+        tools: { name: string; inputSchema: Record<string, any> }[];
+      }).tools.find((t) => t.name === 'rpp_csv_analyze')!;
+      expect(tool.inputSchema.required).toEqual(['csvText', 'groupBy']);
+      const cm = tool.inputSchema.properties.columnMap;
+      expect(Object.keys(cm.properties).sort()).toEqual(
+        ['campaign', 'item', 'keyword', 'impressions', 'clicks', 'cost', 'orders', 'sales', 'itemViews', 'cpcBid'].sort(),
+      );
+      expect(cm.required ?? []).toEqual([]);
+      expect(cm.additionalProperties).toBe(false);
+    });
+  });
+
+  it('tools/call accepts a partial columnMap (keyword, clicks, cost, orders, sales only)', async () => {
+    await withServer(async (rpc) => {
+      const fetchSpy = guardFetch();
+      const res = await call(rpc, {
+        csvText: 'キーワード,クリック数,実績額,注文,売上\nshoes,30,"¥3,000",2,"¥15,000"',
+        groupBy: 'keyword',
+        targetRoasPercent: 400,
+        columnMap: { keyword: 'キーワード', clicks: 'クリック数', cost: '実績額', orders: '注文', sales: '売上' },
+      });
+      expect(res.isError).toBeUndefined();
+      const j = JSON.parse(body(res));
+      expect(j.ok).toBe(true);
+      expect(j.groups[0]).toMatchObject({ key: 'shoes', cost: 3000, roasPercent: 500, orders: 2 });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  it('tools/call accepts the minimal 3-key map and an empty map', async () => {
+    await withServer(async (rpc) => {
+      const csv = 'w,c,y\nshoes,10,100';
+      const min = await call(rpc, {
+        csvText: csv,
+        groupBy: 'keyword',
+        columnMap: { keyword: 'w', clicks: 'c', cost: 'y' },
+      });
+      expect(min.isError).toBeUndefined();
+      expect(JSON.parse(body(min)).groups[0]).toMatchObject({ key: 'shoes', clicks: 10, cost: 100 });
+      const empty = await call(rpc, { csvText: 'keyword,clicks,cost\nshoes,10,100', groupBy: 'keyword', columnMap: {} });
+      expect(empty.isError).toBeUndefined();
+    });
+  });
+
+  it('tools/call works with columnMap omitted and English standard headers', async () => {
+    await withServer(async (rpc) => {
+      const fetchSpy = guardFetch();
+      const res = await call(rpc, {
+        csvText: 'keyword,clicks,cost,orders,sales\nshoes,30,3000,2,15000',
+        groupBy: 'keyword',
+      });
+      expect(res.isError).toBeUndefined();
+      expect(JSON.parse(body(res)).columnsUsed).toEqual({
+        keyword: 'keyword', clicks: 'clicks', cost: 'cost', orders: 'orders', sales: 'sales',
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  it('tools/call rejects unknown columnMap keys, empty/oversized values and non-string values', async () => {
+    await withServer(async (rpc) => {
+      const csv = 'keyword,clicks,cost\nshoes,10,100';
+      for (const columnMap of [
+        { bogus: 'x' },
+        { __proto__x: 'x' },
+        { keyword: '' },
+        { keyword: '   ' },
+        { keyword: 'x'.repeat(201) },
+        { keyword: 5 },
+        { keyword: ['a'] },
+      ]) {
+        const res = await call(rpc, { csvText: csv, groupBy: 'keyword', columnMap });
+        expect(res.isError, JSON.stringify(columnMap)).toBe(true);
+        expect(body(res)).toContain('columnMap');
+      }
+      const bad = await call(rpc, { csvText: csv, groupBy: 'bogus' });
+      expect(bad.isError).toBe(true);
+    });
+  });
+
+  it('tools/call names the missing grouping, clicks and cost columns clearly', async () => {
+    await withServer(async (rpc) => {
+      const noGroup = await call(rpc, { csvText: 'w,clicks,cost\na,1,1', groupBy: 'keyword' });
+      expect(noGroup.isError).toBe(true);
+      expect(body(noGroup)).toContain('"keyword"');
+      expect(body(noGroup)).toContain('columnMap');
+      const mapped = await call(rpc, {
+        csvText: 'w,x,y\na,1,1',
+        groupBy: 'keyword',
+        columnMap: { keyword: 'nope', cost: 'cst' },
+      });
+      expect(mapped.isError).toBe(true);
+      const errors = (JSON.parse(body(mapped)) as { errors: string[] }).errors;
+      expect(errors).toHaveLength(3);
+      expect(errors[0]).toContain('"nope"');
+      expect(errors.some((e) => e.includes('"cost"') && e.includes('"cst"'))).toBe(true);
+      expect(errors.some((e) => e.includes('"clicks"'))).toBe(true);
+    });
+  });
+
   it('rpp_csv_analyze works end to end with no network access', async () => {
     process.env.RMS_SERVICE_SECRET = 'sekret-rpp';
     process.env.RMS_LICENSE_KEY = 'license-rpp';

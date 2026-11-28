@@ -78,6 +78,19 @@ export function rppCapabilitiesPayload() {
   };
 }
 
+/**
+ * Partial, strict mapping: every standard key is optional, unknown keys are
+ * rejected, values are trimmed non-empty header names (max 200 chars).
+ * (z.record with an enum key would make all keys required in the published
+ * JSON Schema, so an explicit object is used.)
+ */
+const headerName = z.string().trim().min(1).max(200);
+export const columnMapSchema = z.strictObject(
+  Object.fromEntries(
+    CANONICAL_FIELDS.map((f) => [f, headerName.optional()])
+  ) as Record<(typeof CANONICAL_FIELDS)[number], z.ZodOptional<typeof headerName>>
+);
+
 const readOnlyAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -124,14 +137,11 @@ export function registerRppTools(server: McpServer): void {
         groupBy: z
           .enum(DIMENSION_FIELDS)
           .describe("集計単位: campaign / item / keyword"),
-        columnMap: z
-          .record(
-            z.enum(CANONICAL_FIELDS as [string, ...string[]]),
-            z.string().min(1).max(200)
-          )
+        columnMap: columnMapSchema
           .optional()
           .describe(
-            "標準名 -> CSVヘッダー名 の対応（未指定は標準名と同じ列名を探す）"
+            "標準名 -> CSVヘッダー名 の対応。必要なキーだけ指定でき、省略したキーは標準名と同じ列名を探す。" +
+              "未知のキーはエラー。例: {\"keyword\":\"検索ワード\",\"clicks\":\"クリック\",\"cost\":\"費用\"}"
           ),
         targetRoasPercent: z
           .number()

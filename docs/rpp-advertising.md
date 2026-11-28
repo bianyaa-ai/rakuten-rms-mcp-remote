@@ -46,6 +46,32 @@ RMS メインメニュー > 店舗様向け情報・サービス > WEB APIサー
 
 楽天の RPP CSV の実際のヘッダー名は未確認のため、推測していません。`columnMap` で「標準名 → CSV のヘッダー名」を指定します。
 
+`columnMap` の仕様:
+
+- 省略可能。省略すると、標準名と同じ英語ヘッダー（`keyword,clicks,cost,...`）の CSV として読みます。
+- 10 個の標準名はすべて任意で、**変えたい列だけ**指定できます（部分指定）。指定しなかったキーは標準名と同じ列名を探します。
+- 標準名以外のキーはエラー（`tools/call` が引数検証で拒否）。値は前後の空白を除いた 1〜200 文字の文字列で、空文字・数値・配列は拒否します。
+- 必須列（`groupBy` で選んだ列、`clicks`、`cost`）が CSV に見つからない場合は、探した列名と指定すべき `columnMap` の形をエラーに含めて返します。
+
+最小の呼び出し例（キーワード別、必要なキーだけ）:
+
+```json
+{
+  "name": "rpp_csv_analyze",
+  "arguments": {
+    "csvText": "検索ワード,クリック,費用,注文,売上\nshoes,30,\"¥3,000\",2,\"¥15,000\"",
+    "groupBy": "keyword",
+    "targetRoasPercent": 400,
+    "columnMap": {
+      "keyword": "検索ワード", "clicks": "クリック", "cost": "費用",
+      "orders": "注文", "sales": "売上"
+    }
+  }
+}
+```
+
+英語の標準ヘッダー（`keyword,clicks,cost,orders,sales`）の CSV なら `columnMap` は不要です。
+
 | 標準名 | 必須 | 意味 |
 |---|---|---|
 | `campaign` / `item` / `keyword` | `groupBy` で選んだ1つ | 集計キー |

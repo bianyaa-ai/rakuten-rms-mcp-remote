@@ -183,7 +183,8 @@ export function analyzeRppCsv(opts: AnalyzeOptions): AnalyzeResult {
 
   const header = table[0].map((h) => h.normalize("NFKC").trim());
   const colIndex = (field: CanonicalField): number => {
-    const name = (columnMap[field] ?? field).normalize("NFKC").trim();
+    const mapped = Object.hasOwn(columnMap, field) ? columnMap[field] : undefined;
+    const name = (mapped ?? field).normalize("NFKC").trim();
     return header.indexOf(name);
   };
 
@@ -197,12 +198,14 @@ export function analyzeRppCsv(opts: AnalyzeOptions): AnalyzeResult {
   const errors: string[] = [];
   if (idx[groupBy] < 0)
     errors.push(
-      `集計単位 "${groupBy}" に対応する列がありません（columnMapで指定してください）。ヘッダー: ${header.join(" | ")}`
+      `集計単位 "${groupBy}" の列 "${columnMap[groupBy] ?? groupBy}" がCSVのヘッダーにありません。` +
+        `columnMapで {"${groupBy}": "<CSVのヘッダー名>"} を指定してください。ヘッダー: ${header.join(" | ")}`
     );
   for (const f of ["clicks", "cost"] as const)
     if (idx[f] < 0)
       errors.push(
-        `必須列 "${f}" がありません（columnMapで指定してください）。ヘッダー: ${header.join(" | ")}`
+        `必須列 "${f}" の列 "${columnMap[f] ?? f}" がCSVのヘッダーにありません。` +
+          `columnMapで {"${f}": "<CSVのヘッダー名>"} を指定してください。ヘッダー: ${header.join(" | ")}`
       );
   if (errors.length) return { ...fail(errors), columnsUsed };
 
