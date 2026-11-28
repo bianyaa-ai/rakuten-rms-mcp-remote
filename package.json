@@ -14,6 +14,7 @@
     "start": "node dist/index.js",
     "dev": "tsc --watch",
     "test": "vitest run",
+    "postinstall": "patch-package",
     "prepublishOnly": "npm run build"
   },
   "engines": {
@@ -33,12 +34,13 @@
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/server": "^2.0.0",
     "express": "^5.1.0",
-    "rakuten-rms-mcp": "github:moneyan9/rakuten-rms-mcp#main",
+    "rakuten-rms-mcp": "github:moneyan9/rakuten-rms-mcp#af5dbfc31cd2aa4cbf9b970b9de80e9501fc360b",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/express": "^5.0.3",
     "@types/node": "^22.15.0",
+    "patch-package": "^8.0.1",
     "typescript": "^5.8.3",
     "vitest": "^3.2.0"
   },

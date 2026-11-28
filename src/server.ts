@@ -1,4 +1,5 @@
 import { createServer as createRmsServer } from 'rakuten-rms-mcp';
+import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 
@@ -12,6 +13,7 @@ import { registerContentsTools } from './contents/index.js';
  * guarded individually, see dangerous.ts.
  */
 export function createUnifiedServer() {
+  ensureRetryPatchApplied();
   const server = createRmsServer();
   guardDangerousTools(server);
   registerContentsTools(server);

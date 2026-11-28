@@ -98,9 +98,32 @@ RMS_ENABLE_DANGEROUS_TOOLS=rms_cancel_order,rms_delete_coupon
 - 1 ツールずつ許可します。`rms_delete_*` のようなワイルドカードや `true` / `*` は無効で、ブロックされたままです。
 - 値は呼び出しごとに読まれます。名前を外すと再びブロックされます。
 - 通常の RMS 書き込み（`rms_update_price`、`rms_update_inventory`、クーポン更新など）と、Contents / R-Cabinet の書き込みはこの設定の影響を受けません。
-- 注意: 既存 RMS ツールの楽天クライアント（`rakuten-rms-mcp`）は 429 / 5xx / 通信エラー時に最大 5 回まで自動再試行します。Contents / R-Cabinet の書き込みツールは自動再送しません。
+- 自動再試行については下記「自動再試行ポリシー」を参照してください。書き込みは一切自動再送されません。
 
 **`contents_widget_validate` と `contents_widget_create` の違い:** `contents_widget_validate` はローカル検証専用です。Zod スキーマと業務チェックで入力を検証し、正規化したパーツを `localValidationOnly=true` / `rakutenApiCalled=false` / `registered=false` として返します。楽天 API は呼ばず（`fetch` なし・`X-Dry-Run` なし）、楽天側の検証結果ではありません。パーツは登録されません。`contents_widget_create` は実際の登録です。`confirmCreate=true` かつローカル検証成功の場合のみ、楽天パーツ API へ POST をちょうど 1 回送ります。事前の Dry-Run や検証用リクエストは送らず、失敗・結果不明の場合も自動再送はしません（`X-Dry-Run` ヘッダーが楽天で有効かは未確認のため使用していません）。
+
+### 自動再試行ポリシー（rakuten-rms-mcp へのパッチ）
+
+上流の `rakuten-rms-mcp` の `RmsClient` は、HTTP メソッドを問わず 429 / 500 / 502 / 503 / 504 と通信エラーで最大 5 回再試行します。書き込みの結果が不明なまま再送すると、二重実行（二重のクーポン発行、在庫の相対加算など）になり得ます。このホストは `patch-package` で、インストールされたコアの `dist/client/rms-client.js` に次の方針を適用しています。
+
+| 種別 | 再試行 |
+|---|---|
+| すべての `GET` | する（最大 5 回、1s・2s・4s・8s の指数バックオフ） |
+| 明示的に許可した「読み取り専用 POST」 | する（同上） |
+| 書き込み（`POST` / `PUT` / `PATCH` / `DELETE`）、および未分類のもの | **しない**（常に 1 回のみ送信） |
+
+読み取り専用 POST の許可リスト（`pathname` の完全一致・末尾 `/` は無視）: `/es/2.0/order/` 配下の `searchOrder` / `getOrder` / `getSubStatusList` / `getPayment` / `getResultUpdateOrderShippingAsync` / `simulateCouponAmount`、`/es/2.0/purchaseItem/` 配下の `searchOrderItem` / `getOrderItem`、`/es/2.0/items/bulk-get`、`/es/2.1/inventories/bulk-get`。POST を一律に書き込みとも、PUT を一律に安全とも見なしていません。許可リストにないものは新しいエンドポイントでも再試行されません。
+
+書き込みが 429 / 5xx / 通信エラーで失敗した場合は、再送せず「結果が不明であり、手動で再実行する前に RMS 側の状態を確認すること」を明記したエラーを返します（HTTP 400 など結果が確定している失敗は従来のエラーのまま）。Contents / R-Cabinet の書き込みは独自実装のため従来どおり自動再送しません。
+
+パッチが適用されていないコアは書き込みを再試行するため、ホストは起動時（最初の MCP サーバー生成時）にパッチの有無を検査し、無ければ起動を拒否します。
+
+### コアパッケージのピン留めとパッチの更新手順
+
+- `package.json` は `rakuten-rms-mcp` を `github:moneyan9/rakuten-rms-mcp#af5dbfc31cd2aa4cbf9b970b9de80e9501fc360b`（`#main` ではなく固定コミット）に固定しています。`package-lock.json` も同じコミットを指します。
+- パッチは `patches/rakuten-rms-mcp+0.1.0.patch` で、`npm install` / `npm ci` の `postinstall`（`patch-package`）で適用されます。Dockerfile は `npm ci` の前に `patches/` をコピーします。`--ignore-scripts` でインストールした場合は `npx patch-package` を実行してください。
+- コアを更新するとき: ① 上流の差分（特に `src/client/rms-client.ts` と各 API の呼び出し）を確認 → ② `package.json` の SHA と `npm install` でロックを更新 → ③ `npx patch-package --error-on-fail` が適用できるか確認（失敗したら `node_modules/rakuten-rms-mcp/dist/client/rms-client.js` を編集し直して `npx patch-package rakuten-rms-mcp` で再生成）→ ④ 新しい POST エンドポイントが読み取り専用か確認し、そうでなければ許可リストに入れない → ⑤ `npm test`（`tests/retry-policy.test.ts`）を通す。
+- 詳細は `patches/README.md` を参照。
 
 ---
 
