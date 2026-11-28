@@ -1,13 +1,21 @@
 import { createServer as createRmsServer } from 'rakuten-rms-mcp';
+import { ensureRetryPatchApplied } from './core-patch.js';
+import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 
 /**
  * The single McpServer for /mcp: existing RMS tools from the core package
  * plus the Contents / R-Cabinet tools. Used as the factory passed to
  * createMcpHandler, so all tools are registered before any request is served.
+ *
+ * Contents / R-Cabinet writes are always available (per-operation safeguards
+ * live in each tool). Dangerous RMS tools (order cancel, delete_*) are
+ * guarded individually, see dangerous.ts.
  */
 export function createUnifiedServer() {
+  ensureRetryPatchApplied();
   const server = createRmsServer();
+  guardDangerousTools(server);
   registerContentsTools(server);
   return server;
 }

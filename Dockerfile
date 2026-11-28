@@ -6,6 +6,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
+COPY patches ./patches
 RUN npm ci --include=dev --registry https://registry.npmjs.org
 
 COPY tsconfig.json ./

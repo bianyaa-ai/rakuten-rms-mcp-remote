@@ -1,0 +1,116 @@
+diff --git a/node_modules/rakuten-rms-mcp/dist/client/rms-client.js b/node_modules/rakuten-rms-mcp/dist/client/rms-client.js
+index 6efdd2f..04d758a 100644
+--- a/node_modules/rakuten-rms-mcp/dist/client/rms-client.js
++++ b/node_modules/rakuten-rms-mcp/dist/client/rms-client.js
+@@ -3,6 +3,42 @@ export const RMS_HOST = 'https://api.rms.rakuten.co.jp';
+ const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+ const DEFAULT_RETRY_ATTEMPTS = 5;
+ const DEFAULT_BACKOFF_BASE_MS = 1000;
++// --- rakuten-rms-mcp-remote local patch (see patches/README.md in the host repo) ---
++// Automatic retry is allowed only for requests known to be read-only: every GET,
++// plus the Rakuten read endpoints that are implemented as POST and listed below
++// (matched on the exact pathname, trailing slash ignored). Everything else
++// (writes, and any unclassified method/path) is sent exactly once and is never
++// retried, because a retry after an uncertain outcome can duplicate the write.
++export const RMS_RETRY_POLICY_PATCH = 'rakuten-rms-mcp-remote/read-only-retry-v1';
++export const RMS_READ_ONLY_POST_PATHS = new Set([
++    '/es/2.0/order/searchOrder',
++    '/es/2.0/order/getOrder',
++    '/es/2.0/order/getSubStatusList',
++    '/es/2.0/order/getPayment',
++    '/es/2.0/order/getResultUpdateOrderShippingAsync',
++    '/es/2.0/order/simulateCouponAmount',
++    '/es/2.0/purchaseItem/searchOrderItem',
++    '/es/2.0/purchaseItem/getOrderItem',
++    '/es/2.0/items/bulk-get',
++    '/es/2.1/inventories/bulk-get',
++]);
++export function isReadOnlyRequest(method, path) {
++    const m = String(method).toUpperCase();
++    if (m === 'GET')
++        return true;
++    if (m !== 'POST')
++        return false;
++    let pathname;
++    try {
++        pathname = new URL(path, 'https://rms.invalid').pathname;
++    }
++    catch {
++        return false;
++    }
++    return RMS_READ_ONLY_POST_PATHS.has(pathname.replace(/\/+$/, ''));
++}
++const UNKNOWN_RESULT_NOTE = 'The request may or may not have been applied by Rakuten (result unknown). It was NOT retried automatically. ' +
++    'Check the current state in RMS before manually retrying this write.';
+ function sleep(ms) {
+     return new Promise((resolve) => setTimeout(resolve, ms));
+ }
+@@ -53,8 +89,10 @@ export class RmsClient {
+                 headers['Content-Type'] ?? 'application/json; charset=utf-8';
+             headers.Accept = headers.Accept === '*/*' ? 'application/json' : headers.Accept;
+         }
++        const readOnly = isReadOnlyRequest(method, path);
++        const maxAttempts = readOnly ? this.retryAttempts : 1;
+         let lastError;
+-        for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
++        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+             try {
+                 const res = await fetch(url, { method, headers, body });
+                 const text = await res.text();
+@@ -68,22 +106,26 @@ export class RmsClient {
+                         return text;
+                     }
+                 }
+-                if (RETRY_STATUS.has(res.status) && attempt < this.retryAttempts) {
++                if (RETRY_STATUS.has(res.status) && attempt < maxAttempts) {
+                     await sleep(this.backoffBaseMs * 2 ** (attempt - 1));
+                     continue;
+                 }
+-                throw new Error(`RMS API ${method} ${url} failed (${res.status}): ${text.slice(0, 2000)}`);
++                throw new Error(`RMS API ${method} ${url} failed (${res.status}): ${text.slice(0, 2000)}` +
++                    (!readOnly && RETRY_STATUS.has(res.status) ? ` ${UNKNOWN_RESULT_NOTE}` : ''));
+             }
+             catch (err) {
+                 lastError = err;
+                 const retriable = err instanceof TypeError ||
+                     (err instanceof Error && /fetch failed|ECONNRESET|ETIMEDOUT/i.test(err.message));
+-                if (retriable && attempt < this.retryAttempts) {
++                if (retriable && attempt < maxAttempts) {
+                     await sleep(this.backoffBaseMs * 2 ** (attempt - 1));
+                     continue;
+                 }
+                 if (err instanceof Error && err.message.startsWith('RMS API '))
+                     throw err;
++                if (!readOnly) {
++                    throw new Error(`RMS API ${method} ${url} connection failed (no automatic retry for writes): ${String(err)}. ${UNKNOWN_RESULT_NOTE}`);
++                }
+                 throw new Error(`RMS API connection failed after ${attempt} attempts for ${method} ${url}: ${String(err)}`);
+             }
+         }
+@@ -123,10 +165,23 @@ export class RmsClient {
+             headers['Content-Type'] =
+                 headers['Content-Type'] ?? 'application/json; charset=utf-8';
+         }
+-        const res = await fetch(url, { method, headers, body });
+-        const text = await res.text();
++        // requestText never retried in upstream; that stays true. Writes additionally
++        // get the explicit "result unknown" error on uncertain outcomes.
++        const readOnly = isReadOnlyRequest(method, path);
++        let res;
++        let text;
++        try {
++            res = await fetch(url, { method, headers, body });
++            text = await res.text();
++        }
++        catch (err) {
++            if (readOnly)
++                throw err;
++            throw new Error(`RMS API ${method} ${url} connection failed (no automatic retry for writes): ${String(err)}. ${UNKNOWN_RESULT_NOTE}`);
++        }
+         if (!res.ok) {
+-            throw new Error(`RMS API ${method} ${url} failed (${res.status}): ${text.slice(0, 2000)}`);
++            throw new Error(`RMS API ${method} ${url} failed (${res.status}): ${text.slice(0, 2000)}` +
++                (!readOnly && RETRY_STATUS.has(res.status) ? ` ${UNKNOWN_RESULT_NOTE}` : ''));
+         }
+         return text;
+     }
