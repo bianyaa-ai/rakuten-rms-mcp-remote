@@ -1,3 +1,4 @@
+import { adviseRpp, inventoryEvidenceSchema } from "./advice.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
@@ -21,6 +22,7 @@ export const RPP_TOOL_NAMES = [
   "rpp_capabilities",
   "rpp_csv_analyze",
   "rpp_report_compare",
+  "rpp_advertising_advice",
   "rpp_settings_reconcile",
   "rpp_verify_readback",
   "rpp_change_preview",
@@ -269,6 +271,25 @@ export function registerRppTools(server: McpServer): void {
     },
     async (args) => {
       const result = compareRppReports(args);
+      return asText(result, !result.ok);
+    }
+  );
+
+  server.registerTool(
+    "rpp_advertising_advice",
+    {
+      description: "商品別RPPレポートと、RMSで取得した商品別の販売可能在庫・販売数量を商品管理番号で結合し、広告改善候補を返します。読み取り専用。",
+      inputSchema: z.object({
+        csvText: settingsCsv("商品別RPPレポートCSV"),
+        inventory: z.array(inventoryEvidenceSchema).max(2000),
+        targetRoasPercent: z.number().positive(),
+        minimumStockDays: z.number().positive().default(7),
+        limit: z.number().int().min(1).max(500).default(50)
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = adviseRpp(args);
       return asText(result, !result.ok);
     }
   );

@@ -44,7 +44,7 @@ function difference(current: Metrics, previous: Metrics) {
   return Object.fromEntries(result);
 }
 
-function evaluatePeriod(options: AnalyzeOptions) {
+export function evaluatePeriod(options: AnalyzeOptions) {
   const analysis = analyzeRppCsv(options);
   const info = analysis.report;
   const period = info?.preamblePeriod;
