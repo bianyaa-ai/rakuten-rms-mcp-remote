@@ -183,6 +183,27 @@ describe('RPP tools on /mcp', () => {
     });
   });
 
+  it('combines stock and sales by exact product ID in an authenticated advice call', async () => {
+    await withServer(async (rpc) => {
+      const argumentsForAdvice = {
+        csvText: report('item'), targetRoasPercent: 400,
+        inventory: [{ productId: 'a1', availableUnits: 3, unitsSold: 30, salesDays: 30 }]
+      };
+      const response = await rpc('tools/call', { name: 'rpp_advertising_advice', arguments: argumentsForAdvice });
+      expect(response.isError).toBeUndefined();
+      expect(JSON.parse(response.content![0].text)).toMatchObject({
+        attributionComplete: false,
+        items: [{ productId: 'a1', stockDays: 3, recommendation: 'hold_increase_low_stock' }]
+      });
+      const absent = await rpc('tools/call', {
+        name: 'rpp_advertising_advice', arguments: { ...argumentsForAdvice, inventory: [] }
+      });
+      expect(JSON.parse(absent.content![0].text)).toMatchObject({
+        items: [{ availableUnits: null, stockDays: null, recommendation: 'wait_for_attribution' }]
+      });
+    });
+  });
+
   it('verifies observed CPC and exclusions without assuming missing CPC is blank', async () => {
     await withServer(async (rpc) => {
       const response = await rpc('tools/call', {
