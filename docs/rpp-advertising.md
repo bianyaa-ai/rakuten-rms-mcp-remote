@@ -16,6 +16,13 @@ RMS メインメニュー > 店舗様向け情報・サービス > WEB APIサー
 したがって下表の「公式公開API」は、**確認できた範囲では存在を示す根拠なし = 未確認** です。
 「無い」と断定するものでもありません。RMS ログイン後の API 一覧での確認が必要です。
 
+**公式FAQによる確認（ユーザー提供・独立再確認なし）**: RMS WEB SERVICE 加盟店向けFAQ Q-6 / Q-7
+（<https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/merchant-portal/inquiry_list#q-1-6>）の
+スクリーンショットをユーザーが提供し、**RMS WEB SERVICE は広告（RPP）および R-Karte のAPIを提供していない**と
+記載されていることを確認済みです。このページはRMSログインが必要なため、こちらで独立に再確認したものではなく、
+ユーザー確認に基づく記載です。これにより、下表の「公式公開API」は RPP について「提供なし（FAQ記載・ユーザー確認）」を
+前提とします。RPP の取得・変更は画面/CSVが唯一の公式経路で、**APIは実装しません**。
+
 | 機能 | a) 公式公開API（第三者連携） | b) RMS 画面 / CSV のみ | c) このリポジトリに既存 |
 |---|---|---|---|
 | キャンペーン予算の参照・変更 | 未確認（エンドポイント名不明） | RMS 画面（RPP）で設定 | なし |
@@ -36,6 +43,8 @@ RMS メインメニュー > 店舗様向け情報・サービス > WEB APIサー
 |---|---|
 | `rpp_capabilities` | 上記の対応状況、CSV標準列、未実装の書き込みツール一覧を返す |
 | `rpp_csv_analyze` | ユーザーが渡した RPP レポート CSV 本文を `campaign`/`item`/`keyword` 単位で集計。CTR・平均CPC・CVR・ROAS・商品アクセスあたりCVR、フラグ（`NO_CONVERSION_WASTE` / `LOW_ROAS` / `SCALE_CANDIDATE`）を返す |
+| `rpp_settings_reconcile` | 現在の設定CSV3種の突き合わせ・除外状態・過去実績との結合（3b参照） |
+| `rpp_change_preview` | 変更案の現在値照合・重複/競合検出・下書き行（アップロードファイルなし。3b参照） |
 
 - どちらも `readOnlyHint: true`、`openWorldHint: false`。`fetch` を使わず、環境変数の認証情報も読みません。
 - 既存の取り込みパターン: このリポジトリにファイル取り込み機構はなく、ローカル検証ツール（`contents_widget_validate` 等）が
@@ -145,8 +154,63 @@ CVR = orders / clicks（0〜1）。ROAS%は sales / cost × 100。目標ROAS（`
 将来実装する場合の必須条件: 公式ドキュメントの URL とエンドポイント名を確認 / `confirm*` 承認入力 / 事前プレビュー /
 結果不明時の自動再送禁止（`patches/` の再試行ポリシーに従い許可リストに入れない）/ 実行後の読み取り確認。
 
+## 3b. 現在設定の突き合わせと変更プレビュー（読み取り専用）
+
+ツール: `rpp_settings_reconcile` / `rpp_change_preview`。入力は RMS からダウンロードした現在の設定CSV3種
+（CP932→Unicode 変換は呼び出し側。ヘッダーは完全一致で検証）:
+
+| ファイル | ヘッダー |
+|---|---|
+| 商品設定 | `コントロールカラム,商品管理番号,商品名,価格,商品URL,商品CPC,除外登録済み商品` |
+| 手動キーワード設定 | `コントロールカラム,商品管理番号,商品名,価格,商品URL,商品CPC,キーワード,キーワードCPC,目安CPC` |
+| 除外リスト | `コントロールカラム,商品管理番号` |
+
+意味づけ:
+- **設定値の根拠は現在設定CSVのみ**。レポートの入札単価・観測CPC・目安CPCは設定値として使いません。
+- 商品管理番号・キーワードは**完全一致**（大文字小文字・前後空白を区別）。前後空白のあるIDは警告。
+- CPC空欄は `not_registered_or_default`（値なし）。**0ではなく、既定値とも断定しません**。数値以外は `invalid`。
+- コントロールカラムは空欄が正常。値があれば警告のみで解釈しません。
+- 除外状態は `除外登録済み商品`（Yes/No）と除外リストの両方で判定: 一致で `excluded`/`not_excluded`、食い違いは `conflict`、
+  フラグ空欄・不正は `unknown`。
+- 重複・食い違うID（商品、商品×キーワード）は `ambiguous` とし、結合・変更の対象外にします。
+- 任意の商品別/キーワード別レポート（標準形式）と結合: 一致は `matched`、レポートに行が無ければ `no_report_row`
+  （**成績0ではない**）。レポートのみ/設定のみの行は `HISTORICAL_ONLY_*` / `CURRENT_ONLY_*` として区別。
+  商品別とキーワード別の値は**合算しません**。
+- 指摘コード: `EXCLUSION_LIST_VS_FLAG_MISMATCH` / `EXCLUDED_ITEM_HAS_CPC` / `DUPLICATE_ID` / `CONFLICTING_DUPLICATE_ID` /
+  `ITEM_CPC_MISMATCH_BETWEEN_FILES` / `CONFLICTING_ITEM_CPC_IN_KEYWORD_FILE` / `KEYWORD_ITEM_NOT_IN_ITEM_SETTINGS` /
+  `EXCLUSION_ID_NOT_IN_ITEM_SETTINGS` ほか。
+
+`rpp_change_preview` の操作（各操作は現在値の想定値が必須。現在CSVと違えば `STALE_EXPECTED_VALUE` でブロック）:
+`set_item_cpc` / `clear_item_cpc` / `set_keyword_cpc` / `clear_keyword_cpc` / `add_manual_keyword` /
+`remove_manual_keyword` / `register_exclusion` / `remove_exclusion`。
+- 存在しない商品・キーワード行は暗黙に作成・削除しません（行の作成は `add_manual_keyword` を明示）。
+- 同一対象への複数操作は `DUPLICATE_OPERATION` / `CONFLICTING_OPERATIONS` で全てブロック。変更なしは `noop`。
+- 除外の登録/解除は、CPC空欄化・キーワード行削除とは別操作です。
+- CPCの範囲検査は呼び出し側が `cpcBounds` を明示した場合のみ。観測値（商品CPC 20〜24、キーワードCPC 40〜71）は
+  公式の制約ではなく、上限・下限として使いません。
+- **アップロード用ファイルは生成しません**（`uploadFile: null`）。`n`/`u`/`d` 等の制御値は第三者情報で公式未確認のため出力せず、
+  構造化した下書き行（`controlColumn: null`、全操作が有効な場合のみ）と、`missingTemplateConfirmation`（公式アップロードCSVサンプル/
+  画面手順、公式のCPC範囲、空欄の意味、キーワード行の追加削除、除外の表現）を返します。
+
+## 3c. ブラウザ自動化（将来案。チェックリストのみ・未実装）
+
+公式APIが無いため、書き込みを自動化するなら通常の認証済みブラウザUI経由になります。**このリポジトリには実装も依存関係もセレクタもありません。**
+
+構成案: 運用者のローカルPCでブラウザを起動 → 運用者自身が RMS にログイン → ローカルのエージェントが
+このMCPのプレビュー結果（下書き行）を読み、承認された変更だけを画面操作で適用 → 画面を再読込して読み戻し確認。
+
+前提チェックリスト（満たすまで実ブラウザ操作をしない）:
+- ログインは運用者がローカルで行う。**認証情報・Cookie・セッションを Railway やリポジトリに送らない・保存しない**。
+- MFA/認証チャレンジを回避しない。チャレンジが出たら停止し運用者に戻す。
+- 楽天の利用規約・権限（自動操作の可否）を事前に確認する。
+- 店舗・セッション・認証状態が想定と違う場合は fail closed（何も変更せず停止）。
+- 操作は上限件数・対象範囲で制限し、1回の実行で触る商品・キーワードを事前に固定する。
+- 書き込み前に明示的な承認（対象・現在値・提案値の一覧）を得る。
+- 書き込み後は画面/ダウンロードCSVで読み戻し、提案値と一致しなければ停止して報告。自動再試行しない。
+
 ## 4. 推奨する次の一手
 
-1. RMS にログインし WEB API サービスの API 一覧で RPP / 広告関連の有無を確認（URL とエンドポイント名を記録）。
-2. 無い場合は、RMS の RPP 画面から出力した実 CSV（個人情報の無いサンプル）で列名を確認し、既定の `columnMap` を追加。
-3. API がある場合のみ、読み取り系（レポート取得）から追加し、書き込みは別 PR で承認フロー付きにする。
+1. RPP 向けAPIは無い前提（FAQ Q-6/Q-7、ユーザー確認）。API一覧に広告項目が追加されていないかだけ定期的に確認。
+2. 公式のアップロード用CSVサンプルまたは画面上の手順を入手し、`missingTemplateConfirmation` を解消する（それまでアップロードCSVは生成しない）。
+3. 実CSV（個人情報の無いサンプル）で列名を確認し、必要なら、RMS の RPP 画面から出力した実 CSV（個人情報の無いサンプル）で列名を確認し、既定の `columnMap` を追加。
+4. 書き込み自動化は 3c のチェックリストを満たしてから、別PRで承認フロー付きにする。

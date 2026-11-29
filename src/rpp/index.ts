@@ -8,11 +8,18 @@ import {
   MAX_CSV_CHARS,
   analyzeRppCsv
 } from "./analyze.js";
+import { reconcileSettings } from "./settings.js";
+import { MAX_OPERATIONS, cpcBoundsSchema, operationSchema, previewChanges } from "./preview.js";
 
 export const RPP_SERVICE_VERSION = "0.1.0";
 
 /** Every tool registered by registerRppTools. All are local and read-only. */
-export const RPP_TOOL_NAMES = ["rpp_capabilities", "rpp_csv_analyze"] as const;
+export const RPP_TOOL_NAMES = [
+  "rpp_capabilities",
+  "rpp_csv_analyze",
+  "rpp_settings_reconcile",
+  "rpp_change_preview"
+] as const;
 
 /**
  * Write operations that are intentionally NOT implemented. They stay pending
@@ -92,6 +99,20 @@ export function rppCapabilitiesPayload() {
       neverSummed:
         "商品別とキーワード別の値は合算しない（商品別にキーワード経由の成績が含まれる）"
     },
+    settingsReconcile: {
+      tools: ["rpp_settings_reconcile", "rpp_change_preview"],
+      inputs: "現在設定CSV3種（商品設定・キーワード設定・除外リスト。CP932→Unicode変換は呼び出し側）",
+      sourceOfTruth: "現在設定CSV。レポートの入札単価・観測CPC・目安CPCは設定値ではない",
+      cpcBounds: "呼び出し側が明示した場合のみ検査。公式の上限・下限は未確認で、観測値から推測しない",
+      uploadFile: null,
+      uploadTemplate: "unconfirmed（公式のアップロードCSVサンプル/画面手順の確認待ち。n/u/d等の制御値は出力しない）"
+    },
+    officialApiStatus: {
+      rmsWebServiceAdvertisingApi: false,
+      note:
+        "RMS WEB SERVICE 加盟店向けFAQ Q-6/Q-7（ユーザー提供のスクリーンショット。ログイン制限のためこちらで独立に再確認はしていない）に、広告・R-Karte APIは提供していないとある",
+      source: "https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/merchant-portal/inquiry_list#q-1-6"
+    },
     plannedWriteToolsPendingApiVerification: [...RPP_PLANNED_WRITE_TOOLS]
   };
 }
@@ -121,6 +142,13 @@ const asText = (value: unknown, isError = false) => ({
     { type: "text" as const, text: JSON.stringify(value, null, 2) }
   ]
 });
+
+const settingsCsv = (what: string) =>
+  z
+    .string()
+    .min(1)
+    .max(MAX_CSV_CHARS)
+    .describe(`${what}（Unicodeテキスト。CP932は呼び出し側で変換済みであること）`);
 
 export function registerRppTools(server: McpServer): void {
   server.registerTool(
@@ -210,6 +238,67 @@ export function registerRppTools(server: McpServer): void {
         minOrdersForScale: args.minOrdersForScale,
         limit: args.limit
       });
+      return asText(result, !result.ok);
+    }
+  );
+  server.registerTool(
+    "rpp_settings_reconcile",
+    {
+      description:
+        "RMSからダウンロードした現在のRPP設定CSV3種（商品設定・手動キーワード設定・除外リスト）を突き合わせて検証する。" +
+        "商品管理番号と商品×キーワードを完全一致で結合し、登録CPCと空欄（値なし。0ではない）、除外状態（Yes/Noと除外リストの照合）、" +
+        "重複・食い違いID、除外商品のCPC、商品CPCの不一致を報告する。任意で商品別/キーワード別レポート（RPP標準形式）を渡すと" +
+        "過去実績と結合する（レポートに行がない＝成績0ではない。historical-only/current-onlyを区別。両レポートは合算しない）。" +
+        "現在設定CSVが設定値の唯一の根拠で、レポートの入札単価・観測CPC・目安CPCは設定値として使わない。" +
+        "楽天APIは呼び出さず、何も変更しない。読み取り専用。",
+      inputSchema: z.object({
+        itemSettingsCsv: settingsCsv(
+          "商品設定CSV。ヘッダー: コントロールカラム,商品管理番号,商品名,価格,商品URL,商品CPC,除外登録済み商品"
+        ),
+        keywordSettingsCsv: settingsCsv(
+          "手動キーワード設定CSV。ヘッダー: コントロールカラム,商品管理番号,商品名,価格,商品URL,商品CPC,キーワード,キーワードCPC,目安CPC"
+        ),
+        exclusionListCsv: settingsCsv("除外リストCSV。ヘッダー: コントロールカラム,商品管理番号"),
+        itemReportCsv: z.string().min(1).max(MAX_CSV_CHARS).optional().describe("任意: 商品別レポート（RPP標準形式）"),
+        keywordReportCsv: z.string().min(1).max(MAX_CSV_CHARS).optional().describe("任意: キーワード別レポート（RPP標準形式）"),
+        attributionWindow: z
+          .enum(ATTRIBUTION_CHOICES)
+          .default("720")
+          .describe("レポート結合時の売上集計窓。既定720"),
+        limit: z.number().int().min(1).max(1000).default(100).describe("商品・キーワードそれぞれの返却上限"),
+        onlyWithIssues: z.boolean().default(false).describe("true: 指摘のある行だけ返す（件数はsummaryに全件分）")
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = reconcileSettings(args);
+      return asText(result, !result.ok);
+    }
+  );
+
+  server.registerTool(
+    "rpp_change_preview",
+    {
+      description:
+        "RPP設定の変更案をプレビューする（適用はしない）。現在設定CSV3種と、明示的な変更操作（set_item_cpc / clear_item_cpc / " +
+        "set_keyword_cpc / clear_keyword_cpc / add_manual_keyword / remove_manual_keyword / register_exclusion / remove_exclusion）を受け取り、" +
+        "各操作に現在値の想定値を要求して現在値と照合し、重複・競合・不明な商品ID・存在しないキーワード行・変更なし(noop)を検出して " +
+        "現在値と提案値を並べて返す。除外登録/解除はCPC空欄化やキーワード行削除とは別操作。CPCの範囲は cpcBounds で明示した場合のみ検査し、" +
+        "観測値から公式の制約を推測しない。アップロード用ファイルとn/u/d等の制御値は生成せず（公式テンプレート未確認）、" +
+        "構造化した下書き行と『未確認事項リスト』を返す。楽天APIを呼ばず、何も変更しない。読み取り専用。",
+      inputSchema: z.object({
+        itemSettingsCsv: settingsCsv("現在の商品設定CSV"),
+        keywordSettingsCsv: settingsCsv("現在の手動キーワード設定CSV"),
+        exclusionListCsv: settingsCsv("現在の除外リストCSV"),
+        proposedOperations: z.array(operationSchema).min(1).max(MAX_OPERATIONS),
+        cpcBounds: cpcBoundsSchema
+          .optional()
+          .describe("任意: 呼び出し側が明示するCPCの下限/上限。公式の制約ではない。未指定なら範囲検査なし（警告）")
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = previewChanges(args);
       return asText(result, !result.ok);
     }
   );
