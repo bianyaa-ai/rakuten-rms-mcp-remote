@@ -19,6 +19,7 @@
  *             --max-age-minutes 120 [--not-before 2026-11-29T09:00:00+09:00] \
  *             [--kinds item_report,...] [--inventory-only] --out ./rpp-downloads --i-confirm-terms-checked
  */
+import { analyzeRppCsv } from "../../src/rpp/analyze.js";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -74,14 +75,36 @@ const saver = (out: string) => async (kind: Kind, text: string) => {
   return path;
 };
 
+async function showResult(result: { ok: boolean; files?: { kind: Kind; savedAs: string }[] }) {
+  const reports = [];
+  if (result.ok && flag("analyze")) {
+    for (const file of result.files ?? []) {
+      if (file.kind !== "item_report" && file.kind !== "keyword_report") continue;
+      const analysis = analyzeRppCsv({
+        csvText: await readFile(file.savedAs, "utf8"),
+        format: "rpp_native",
+        groupBy: file.kind === "item_report" ? "item" : "item_keyword",
+        attributionWindow: "both",
+        limit: 1
+      });
+      reports.push({
+        kind: file.kind, ok: analysis.ok, period: analysis.report?.preamblePeriod ?? null,
+        executedAt: analysis.report?.executedAt ?? null, rows: analysis.rowCount,
+        totals: analysis.totals, errors: analysis.errors, warnings: analysis.warnings
+      });
+    }
+  }
+  console.log(JSON.stringify(flag("analyze") ? { ...result, analysis: reports } : result, null, 2));
+  process.exitCode = result.ok && reports.every((report) => report.ok) ? 0 : 2;
+}
+
 async function main() {
   const out = resolve(arg("out") ?? "./rpp-downloads");
   const manifestPath = arg("manifest");
   if (manifestPath) {
     const base = dirname(resolve(manifestPath));
     const r = await ingestManifest(JSON.parse(await readFile(manifestPath, "utf8")), (p) => readFile(join(base, p)), saver(out));
-    console.log(JSON.stringify(r, null, 2));
-    process.exitCode = r.ok ? 0 : 2;
+    await showResult(r);
     return;
   }
   const kinds = (arg("kinds") ?? KINDS.join(",")).split(",").map((s) => s.trim()) as Kind[];
@@ -98,8 +121,7 @@ async function main() {
       inventoryOnly: flag("inventory-only"),
       save: saver(out)
     });
-    console.log(JSON.stringify(result, null, 2));
-    process.exitCode = result.ok ? 0 : 2;
+    await showResult(result);
   } finally {
     await close();
   }
