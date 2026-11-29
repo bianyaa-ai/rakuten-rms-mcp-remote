@@ -44,7 +44,10 @@ describe('rpp_change_csv_draft (NON-VERIFIED candidates)', () => {
       expect(j.csv[k].label).toContain('NON-VERIFIED');
       expect(j.csv[k].selfCheckParsesBack).toBe(true);
     }
-    expect(j.formatBasis.sources).toHaveLength(3);
+    expect(j.formatBasis.sources).toEqual([
+      'https://navi-manual.faq.rakuten.net/promotion/000037907',
+      'https://navi-manual.faq.rakuten.net/promotion/000039061',
+    ]);
     expect(j.formatBasis.caveat).toContain('未検証');
     expect(j.summary).toMatchObject({ operations: 5, included: 5, blocked: 0, unsupported: 0 });
   });
