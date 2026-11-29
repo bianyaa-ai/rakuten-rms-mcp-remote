@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FILES, report } from './helpers/rpp-fixtures.js';
 import { buildApp } from '../src/app.js';
 import { resetOAuthStoreForTests } from '../src/oauth.js';
 import { analyzeRppCsv } from '../src/rpp/analyze.js';
@@ -164,6 +165,46 @@ describe('RPP tools on /mcp', () => {
       }
       for (const n of RPP_PLANNED_WRITE_TOOLS) expect(names).not.toContain(n);
       expect(names.filter((n) => n.startsWith('rpp_')).sort()).toEqual([...RPP_TOOL_NAMES].sort());
+    });
+  });
+
+  it('runs period comparison through authenticated MCP', async () => {
+    const currentCsv = report('item');
+    const previousCsv = report('item', '2026-10-04 - 2026-10-31')
+      .replace('2026年11月01日～2026年11月28日', '2026年10月04日～2026年10月31日');
+    await withServer(async (rpc) => {
+      const response = await rpc('tools/call', {
+        name: 'rpp_report_compare', arguments: { currentCsv, previousCsv, groupBy: 'item' }
+      });
+      expect(response.isError).toBeUndefined();
+      expect(JSON.parse(response.content![0].text)).toMatchObject({
+        ok: true, current: { attributionComplete: false }, totalsDelta: { cost: 0 }
+      });
+    });
+  });
+
+  it('verifies observed CPC and exclusions without assuming missing CPC is blank', async () => {
+    await withServer(async (rpc) => {
+      const response = await rpc('tools/call', {
+        name: 'rpp_verify_readback',
+        arguments: {
+          itemSettingsCsv: FILES.item_settings, keywordSettingsCsv: FILES.keyword_settings,
+          exclusionListCsv: FILES.exclusion_list,
+          checks: [
+            { type: 'item_cpc', productId: 'a1', expected: 22 },
+            { type: 'keyword_cpc', productId: 'a1', keyword: 'シューズ', expected: 45 },
+            { type: 'exclusion', productId: 'a1', expected: false },
+            { type: 'item_cpc', productId: 'absent', expected: null }
+          ]
+        }
+      });
+      expect(response.isError).toBeUndefined();
+      expect(JSON.parse(response.content![0].text)).toMatchObject({
+        allMatched: false, results: [
+          { status: 'matched', observed: 22 }, { status: 'mismatch', observed: 40 },
+          { status: 'matched', observed: false }, { status: 'unconfirmed' }
+        ]
+      });
     });
   });
 

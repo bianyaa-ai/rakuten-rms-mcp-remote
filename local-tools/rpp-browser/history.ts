@@ -298,9 +298,15 @@ export async function runHistoryDownload(a: HistoryAdapter, o: HistoryOptions): 
 
   for (const p of plan.plans) {
     if (!p.outcome.ok) continue;
+    const fresh = planHistory(await a.snapshot(), { ...o, kinds: [p.kind] });
+    const checked = fresh.ok ? fresh.plans[0].outcome : fresh;
+    if (!checked.ok || checked.timestamp !== p.outcome.timestamp ||
+        JSON.stringify(checked.ref.expectedCells) !== JSON.stringify(p.outcome.ref.expectedCells)) {
+      return stop(p.kind, "history_changed", "ダウンロード直前に店舗・履歴行・操作の一致を確認できませんでした", inventory);
+    }
     let dl;
     try {
-      dl = await a.clickRowAction(p.outcome.ref, o.timeoutMs ?? 60_000);
+      dl = await a.clickRowAction(checked.ref, o.timeoutMs ?? 60_000);
     } catch (e) {
       return stop(p.kind, "download_failed", `ダウンロードに失敗しました（自動再試行はしません）: ${e instanceof Error ? clip(e.message) : "unknown"}`, inventory);
     }
