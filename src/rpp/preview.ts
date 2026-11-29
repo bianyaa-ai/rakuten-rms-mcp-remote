@@ -14,7 +14,7 @@ import {
  * against the CURRENT settings CSVs and returns current-vs-proposed plus
  * structured draft rows. It never writes anything, never creates an
  * upload-ready file and never emits n/u/d (or any other) control values: the
- * official RMS upload format has not been confirmed.
+ * official upload flow has not been tested with generated files.
  */
 
 export const MAX_OPERATIONS = 200;
@@ -61,12 +61,11 @@ export interface OpIssue {
 }
 
 const MISSING_TEMPLATE_CONFIRMATION = [
-  "RMSの公式アップロード用CSVのサンプル、または画面上の公式手順（コントロールカラムの値と意味）",
-  "公式のCPC設定範囲（上限・下限）。観測値（商品CPC 20〜24、キーワードCPC 40〜71）は制約として扱わない",
-  "CPCを空欄にしたときの意味（削除なのか既定値に戻るのか、あるいは無効か）",
-  "キーワード行の追加・削除をアップロードCSVでどう表すか",
-  "除外登録・除外解除をアップロードCSVでどう表すか（除外リストの行追加・削除か、別の方法か）",
-  "第三者情報にある n/u/d 等の制御値は公式未確認のため、このツールは出力しない"
+  "現行のRMSアップロード画面から取得した公式サンプルCSVと生成候補のバイト単位の照合",
+  "公式のCPC上限。下限とキーワードCPCの制約は公式マニュアルを参照",
+  "CSVでの商品CPC削除・空欄化が既存キーワードに与える影響と、削除行に必要な値",
+  "一括登録に必要なキャンペーンの有効状態と店舗の操作権限",
+  "アップロード結果および反映後CSVの再取得による照合"
 ];
 
 const currentCpcValue = (c: CpcState): number | null => (c.status === "registered" ? c.value : null);

@@ -214,7 +214,7 @@ CVR = orders / clicks（0〜1）。ROAS%は sales / cost × 100。目標ROAS（`
 ## 3d. 候補CSV `rpp_change_csv_draft`（未検証）
 
 `rpp_change_preview` と同じ入力（現在CSV3種＋明示的な操作）から**検証をやり直して**候補CSV文字列を返します（ユーザー提供のプレビューは信用しません）。
-形式は第三者記事に基づく**未検証**のもので、現行の公式アップロード画面とは照合していません。アップロード可能とは主張しません。
+列と制御値は楽天の[商品・キーワード設定マニュアル](https://navi-manual.faq.rakuten.net/promotion/000037907)と[除外商品マニュアル](https://navi-manual.faq.rakuten.net/promotion/000039061)に記載されています。生成した候補CSVの受理・反映は未検証です。
 出典: <https://rakurip.com/ec/rakuten-rpp-shouhin-cpc/>、<https://proteinum.co.jp/blog/rakuten-rppsetting/>、<https://rakurip.com/ec/rpp-shinshohin-jogai/>。
 
 | CSV | ヘッダー | 生成する操作 |
@@ -258,3 +258,12 @@ CP932で表せない文字（例: 波ダッシュ U+301C、絵文字）は拒否
 2. 公式のアップロード用CSVサンプルまたは画面上の手順を入手し、`missingTemplateConfirmation` を解消する（それまでアップロードCSVは生成しない）。
 3. 実CSV（個人情報の無いサンプル）で列名を確認し、必要なら、RMS の RPP 画面から出力した実 CSV（個人情報の無いサンプル）で列名を確認し、既定の `columnMap` を追加。
 4. 書き込み自動化は 3c のチェックリストを満たしてから、別PRで承認フロー付きにする。
+
+
+## オンデマンド期間比較
+
+`rpp_report_compare` に同じレポート種別のUTF-8 CSVを、今回分と前回分として渡します。期間は重ならない同日数で、レポートの前置きと明細の日付が一致している必要があります。比較する2本は、RMSで同じ検索・出力条件を指定してください。
+
+- クリック、費用、売上、件数、平均CPC、CVR、ROASの今回値・前回値・差分を返します。片方に行が無い商品・キーワードは欠測として扱います。
+- 楽天の720時間売上帰属を考慮し、集計最終日の終了から720時間経過後に出力されたことを確認できるまで、当該期間を暫定と表示します。今回分が暫定の場合は無転換・低ROAS・拡大候補フラグを保留します。
+- 商品別とキーワード別は別々に実行します。CSVは添付ZIPの取り込みと同じ `local-tools/rpp-browser` のマニフェスト経由で変換できます。

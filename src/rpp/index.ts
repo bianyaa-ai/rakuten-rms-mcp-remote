@@ -8,6 +8,7 @@ import {
   MAX_CSV_CHARS,
   analyzeRppCsv
 } from "./analyze.js";
+import { compareRppReports } from "./compare.js";
 import { reconcileSettings } from "./settings.js";
 import { draftChangeCsv } from "./csvdraft.js";
 import { MAX_OPERATIONS, cpcBoundsSchema, operationSchema, previewChanges } from "./preview.js";
@@ -18,6 +19,7 @@ export const RPP_SERVICE_VERSION = "0.1.0";
 export const RPP_TOOL_NAMES = [
   "rpp_capabilities",
   "rpp_csv_analyze",
+  "rpp_report_compare",
   "rpp_settings_reconcile",
   "rpp_change_preview",
   "rpp_change_csv_draft"
@@ -63,7 +65,7 @@ export function rppCapabilitiesPayload() {
         feature: "campaign / item / keyword reports",
         officialPublicApi: unverified,
         inThisCodebase: false,
-        status: "implemented via user-provided CSV (rpp_csv_analyze)"
+        status: "implemented via user-provided CSV (rpp_csv_analyze, rpp_report_compare)"
       },
       {
         feature: "CPC bid (read/write)",
@@ -103,12 +105,12 @@ export function rppCapabilitiesPayload() {
     },
     settingsReconcile: {
       tools: ["rpp_settings_reconcile", "rpp_change_preview", "rpp_change_csv_draft"],
-      csvDraft: "rpp_change_csv_draft: 第三者記事に基づく NON-VERIFIED の候補CSV（n/u/d）。未検証・アップロード可能とは主張しない。曖昧な操作は全体をfail closed",
+      csvDraft: "rpp_change_csv_draft: 公式マニュアルを参照した NON-VERIFIED の候補CSV（n/u/d）。未検証・アップロード可能とは主張しない。曖昧な操作は全体をfail closed",
       inputs: "現在設定CSV3種（商品設定・キーワード設定・除外リスト。CP932→Unicode変換は呼び出し側）",
       sourceOfTruth: "現在設定CSV。レポートの入札単価・観測CPC・目安CPCは設定値ではない",
-      cpcBounds: "呼び出し側が明示した場合のみ検査。公式の上限・下限は未確認で、観測値から推測しない",
+      cpcBounds: "呼び出し側が明示した場合のみ検査。公式マニュアルの最低値・商品CPCとの関係は自動適用せず、観測値から範囲を推測しない",
       uploadFile: null,
-      uploadTemplate: "unconfirmed（公式のアップロードCSVサンプル/画面手順の確認待ち。n/u/d等の制御値は出力しない）"
+      uploadTemplate: "unconfirmed（公式マニュアルで列・制御値を確認済み。生成候補の受理・反映は未検証）"
     },
     officialApiStatus: {
       rmsWebServiceAdvertisingApi: false,
@@ -245,6 +247,31 @@ export function registerRppTools(server: McpServer): void {
     }
   );
   server.registerTool(
+    "rpp_report_compare",
+    {
+      description:
+        "同種の楽天RPPレポート2本を比較し、同日数かつ重複のない期間のCPC・CVR・ROASなどを集計します。" +
+        "商品別とキーワード別は別々に実行してください。720時間の売上帰属が満了する前の出力では改善候補フラグを保留します。" +
+        "片方に行がない商品・キーワードは欠測として扱います。CSVはUnicodeで渡してください。読み取り専用。",
+      inputSchema: z.object({
+        currentCsv: settingsCsv("今回の実績CSV"),
+        previousCsv: settingsCsv("前回の実績CSV"),
+        groupBy: z.enum(["item", "keyword", "item_keyword"]),
+        targetRoasPercent: z.number().positive().optional(),
+        minClicks: z.number().int().min(0).default(20),
+        wasteCostThreshold: z.number().min(0).default(1000),
+        minOrdersForScale: z.number().int().min(1).default(3),
+        limit: z.number().int().min(1).max(500).default(50)
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = compareRppReports(args);
+      return asText(result, !result.ok);
+    }
+  );
+
+  server.registerTool(
     "rpp_settings_reconcile",
     {
       description:
@@ -287,7 +314,7 @@ export function registerRppTools(server: McpServer): void {
         "set_keyword_cpc / clear_keyword_cpc / add_manual_keyword / remove_manual_keyword / register_exclusion / remove_exclusion）を受け取り、" +
         "各操作に現在値の想定値を要求して現在値と照合し、重複・競合・不明な商品ID・存在しないキーワード行・変更なし(noop)を検出して " +
         "現在値と提案値を並べて返す。除外登録/解除はCPC空欄化やキーワード行削除とは別操作。CPCの範囲は cpcBounds で明示した場合のみ検査し、" +
-        "観測値から公式の制約を推測しない。アップロード用ファイルとn/u/d等の制御値は生成せず（公式テンプレート未確認）、" +
+        "観測値から公式の制約を推測しない。アップロード用ファイルとn/u/d等の制御値の生成は別ツールとし、" +
         "構造化した下書き行と『未確認事項リスト』を返す。楽天APIを呼ばず、何も変更しない。読み取り専用。",
       inputSchema: z.object({
         itemSettingsCsv: settingsCsv("現在の商品設定CSV"),
@@ -310,8 +337,8 @@ export function registerRppTools(server: McpServer): void {
     {
       description:
         "【未検証の候補】rpp_change_preview と同じ入力（現在設定CSV3種＋明示的な変更操作）を受け取り、検証をやり直したうえで、" +
-        "第三者記事に基づく候補CSV文字列（商品CPC: コントロールカラム,商品管理番号,商品CPC / キーワード: ...,キーワード,キーワードCPC / 除外: コントロールカラム,商品管理番号。" +
-        "n=新規 u=更新 d=削除、除外はn=除外 d=解除）を操作種別ごとに別CSVで返す。現行の公式アップロード画面では未確認で、アップロード可能とは主張しない。" +
+        "公式マニュアルを参照した候補CSV文字列（商品CPC: コントロールカラム,商品管理番号,商品CPC / キーワード: ...,キーワード,キーワードCPC / 除外: コントロールカラム,商品管理番号。" +
+        "n=新規 u=更新 d=削除、除外はn=除外 d=解除）を操作種別ごとに別CSVで返す。現行画面で候補CSVの受理・反映は未検証。" +
         "生成するのは現在値が登録済みの商品/キーワードCPC更新(u)、キーワード新規(n)、除外登録(n)/解除(d)のみ。" +
         "キーワード削除・商品CPC削除（キーワード連動削除の可能性）・CPC空欄の意味が不明な操作・cpcBoundsのmin/max未指定のCPC変更は、" +
         "どれか1つでもあれば全体を生成せず理由を明示する（黙って落とさない）。数式/制御文字を含むセルは拒否。CP932変換の可否と往復検証を返す。" +
