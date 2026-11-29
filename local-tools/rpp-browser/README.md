@@ -45,3 +45,13 @@ Confirm Rakuten's terms and permission for automated access first (`--i-confirm-
   (the header and body must be in one `table` / `role=table` / `role=grid`), and pagination are unverified; more than the visible page of history is not read.
 - Which exact rows to trust is decided by your window and period; the downloaded file's own period is checked again afterwards.
 - `workflow.ts` + `selectors.template.json` are the earlier selector-based variant (all selectors `null`); the CLI no longer uses them.
+
+## オンデマンド操作の模擬検証
+
+`report-job.ts` は模擬アダプターで、指定店舗・レポート種別・期間の出力を要求し、受付番号で再開します。
+完了した同一出力だけをダウンロードし、ZIPまたはCSVを既存の取込処理で照合します。
+解析に成功したUTF-8 CSVを保存します。実画面での自動生成部分は未接続です。
+
+`upload-fixture.ts` はCP932の模擬ファイルを読み、プレビューした全行と一致した場合だけ模擬状態へ反映します。
+期待値の照合、操作ログ、再送防止は既存の `rehearsal.ts` を通ります。
+削除行の値はテスト用の仮定です。楽天のアップロード用ファイルとして使用しないでください。
