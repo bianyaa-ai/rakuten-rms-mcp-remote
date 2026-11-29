@@ -9,3 +9,9 @@ coverage/
 data/
 .vercel
 .env*
+
+# local RPP browser helper output (never commit downloads or profiles)
+rpp-downloads/
+selectors.json
+local-tools/**/node_modules/
+local-tools/**/package-lock.json
