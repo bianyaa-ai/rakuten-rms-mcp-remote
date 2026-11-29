@@ -1,0 +1,9 @@
+{
+  "name": "rpp-local-browser",
+  "private": true,
+  "type": "module",
+  "description": "LOCAL-ONLY, read-only RPP download helper. Not part of the Railway deployment.",
+  "scripts": { "start": "tsx cli.ts" },
+  "optionalDependencies": { "playwright-core": "^1.49.0" },
+  "devDependencies": { "tsx": "^4.19.0" }
+}

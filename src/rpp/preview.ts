@@ -54,7 +54,7 @@ export const cpcBoundsSchema = z
 export type CpcBounds = z.infer<typeof cpcBoundsSchema>;
 
 type Status = "ready" | "noop" | "blocked";
-interface OpIssue {
+export interface OpIssue {
   code: string;
   severity: "error" | "warning" | "info";
   message: string;

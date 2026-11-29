@@ -1,0 +1,19 @@
+{
+  "_comment": "UNCONFIRMED. Every value is null on purpose: no selector has been verified against the live RMS screens. The operator fills these in from the real pages. Never put credentials or cookies in this file.",
+  "shopName": null,
+  "downloadHistoryRows": null,
+  "download": {
+    "item_report": null,
+    "keyword_report": null,
+    "item_settings": null,
+    "keyword_settings": null,
+    "exclusion_list": null
+  },
+  "pages": {
+    "item_report": "reports",
+    "keyword_report": "reports",
+    "item_settings": "items",
+    "keyword_settings": "items",
+    "exclusion_list": "exclude"
+  }
+}

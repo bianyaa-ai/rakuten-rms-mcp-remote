@@ -9,6 +9,7 @@ import {
   analyzeRppCsv
 } from "./analyze.js";
 import { reconcileSettings } from "./settings.js";
+import { draftChangeCsv } from "./csvdraft.js";
 import { MAX_OPERATIONS, cpcBoundsSchema, operationSchema, previewChanges } from "./preview.js";
 
 export const RPP_SERVICE_VERSION = "0.1.0";
@@ -18,7 +19,8 @@ export const RPP_TOOL_NAMES = [
   "rpp_capabilities",
   "rpp_csv_analyze",
   "rpp_settings_reconcile",
-  "rpp_change_preview"
+  "rpp_change_preview",
+  "rpp_change_csv_draft"
 ] as const;
 
 /**
@@ -100,7 +102,8 @@ export function rppCapabilitiesPayload() {
         "商品別とキーワード別の値は合算しない（商品別にキーワード経由の成績が含まれる）"
     },
     settingsReconcile: {
-      tools: ["rpp_settings_reconcile", "rpp_change_preview"],
+      tools: ["rpp_settings_reconcile", "rpp_change_preview", "rpp_change_csv_draft"],
+      csvDraft: "rpp_change_csv_draft: 第三者記事に基づく NON-VERIFIED の候補CSV（n/u/d）。未検証・アップロード可能とは主張しない。曖昧な操作は全体をfail closed",
       inputs: "現在設定CSV3種（商品設定・キーワード設定・除外リスト。CP932→Unicode変換は呼び出し側）",
       sourceOfTruth: "現在設定CSV。レポートの入札単価・観測CPC・目安CPCは設定値ではない",
       cpcBounds: "呼び出し側が明示した場合のみ検査。公式の上限・下限は未確認で、観測値から推測しない",
@@ -299,6 +302,33 @@ export function registerRppTools(server: McpServer): void {
     },
     async (args) => {
       const result = previewChanges(args);
+      return asText(result, !result.ok);
+    }
+  );
+  server.registerTool(
+    "rpp_change_csv_draft",
+    {
+      description:
+        "【未検証の候補】rpp_change_preview と同じ入力（現在設定CSV3種＋明示的な変更操作）を受け取り、検証をやり直したうえで、" +
+        "第三者記事に基づく候補CSV文字列（商品CPC: コントロールカラム,商品管理番号,商品CPC / キーワード: ...,キーワード,キーワードCPC / 除外: コントロールカラム,商品管理番号。" +
+        "n=新規 u=更新 d=削除、除外はn=除外 d=解除）を操作種別ごとに別CSVで返す。現行の公式アップロード画面では未確認で、アップロード可能とは主張しない。" +
+        "生成するのは現在値が登録済みの商品/キーワードCPC更新(u)、キーワード新規(n)、除外登録(n)/解除(d)のみ。" +
+        "キーワード削除・商品CPC削除（キーワード連動削除の可能性）・CPC空欄の意味が不明な操作・cpcBoundsのmin/max未指定のCPC変更は、" +
+        "どれか1つでもあれば全体を生成せず理由を明示する（黙って落とさない）。数式/制御文字を含むセルは拒否。CP932変換の可否と往復検証を返す。" +
+        "楽天APIを呼ばず、アップロードも広告設定の変更もしない。読み取り専用。",
+      inputSchema: z.object({
+        itemSettingsCsv: settingsCsv("現在の商品設定CSV"),
+        keywordSettingsCsv: settingsCsv("現在の手動キーワード設定CSV"),
+        exclusionListCsv: settingsCsv("現在の除外リストCSV"),
+        proposedOperations: z.array(operationSchema).min(1).max(MAX_OPERATIONS),
+        cpcBounds: cpcBoundsSchema
+          .optional()
+          .describe("CPC変更には min と max の両方が必要。呼び出し側の指定であり公式の制約ではない")
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = draftChangeCsv(args);
       return asText(result, !result.ok);
     }
   );
