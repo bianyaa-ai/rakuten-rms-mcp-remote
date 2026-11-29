@@ -1,8 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import {
+  ATTRIBUTION_CHOICES,
   CANONICAL_FIELDS,
-  DIMENSION_FIELDS,
+  FORMAT_VALUES,
+  GROUP_BY_VALUES,
   MAX_CSV_CHARS,
   analyzeRppCsv
 } from "./analyze.js";
@@ -74,6 +76,22 @@ export function rppCapabilitiesPayload() {
       }
     ],
     csvColumns: [...CANONICAL_FIELDS],
+    nativeReportFormat: {
+      autoDetected: true,
+      source:
+        "ユーザー提供の実レポートのスキーマ（RMSのRPP CSV。CP932→Unicode変換は呼び出し側）。公式APIではない",
+      reports: ["商品別 (item)", "キーワード別 (keyword)"],
+      groupBy: ["item", "keyword", "item_keyword", "(campaign: generic only)"],
+      attributionWindows: { default: 720, choices: ["720", "12", "both"] },
+      cpcConcepts: {
+        configuredCpc: "商品CPC / キーワードCPC（空欄=値なし。0ではない）",
+        suggestedCpc: "目安CPC（提示値。設定値ではない）",
+        bidUnitPrice: "入札単価（意味未確認。設定値とは見なさない）",
+        observedAvgCpc: "実績額/クリック数の計算値"
+      },
+      neverSummed:
+        "商品別とキーワード別の値は合算しない（商品別にキーワード経由の成績が含まれる）"
+    },
     plannedWriteToolsPendingApiVerification: [...RPP_PLANNED_WRITE_TOOLS]
   };
 }
@@ -121,26 +139,44 @@ export function registerRppTools(server: McpServer): void {
     "rpp_csv_analyze",
     {
       description:
-        "ユーザーが渡したRPPレポートCSV（キャンペーン/商品/キーワード別）をローカルで集計する。" +
-        "クリック率・平均CPC・CVR(注文/クリック)・ROAS・無駄な費用/拡大候補のフラグを返す。" +
-        "楽天APIは呼び出さず、入札・予算・ON/OFFは変更しない。読み取り専用。" +
-        "CSVの列名は楽天の出力形式に依存せず、columnMapで列名を対応付ける" +
-        "（標準名: " +
+        "ユーザーが渡したRPPレポートCSVをローカルで集計する。楽天RMSが出力する商品別/キーワード別レポート" +
+        "（前置き6行・日本語ヘッダー）を自動検出し、売上集計窓（既定720時間/12時間/両方）、" +
+        "商品×キーワード（item_keyword）、期間の出典、重複・混在レポートの検出を行う。" +
+        "平均CPC・CVR・ROAS・フラグを返す（空欄は0ではなくnull）。設定CPC・目安CPC・入札単価・観測CPCは別物として扱い、推定しない。" +
+        "商品別とキーワード別の値は合算しない。汎用CSVはcolumnMapで列名を対応付ける（標準名: " +
         CANONICAL_FIELDS.join(", ") +
-        "）。",
+        "）。楽天APIは呼び出さず、入札・予算・ON/OFFは変更しない。読み取り専用。",
       inputSchema: z.object({
         csvText: z
           .string()
           .min(1)
           .max(MAX_CSV_CHARS)
-          .describe("1行目がヘッダーのCSV本文（UTF-8テキスト）"),
+          .describe(
+            "CSV本文（Unicodeテキスト）。楽天RPPレポートはCP932のZIPなので、呼び出し側でUnicodeに変換して貼り付ける。" +
+              "RPP標準形式は先頭の前置き6行付きのまま渡せる（ヘッダー行を自動検出）。汎用CSVは1行目がヘッダー。"
+          ),
         groupBy: z
-          .enum(DIMENSION_FIELDS)
-          .describe("集計単位: campaign / item / keyword"),
+          .enum(GROUP_BY_VALUES)
+          .describe(
+            "集計単位: campaign / item / keyword / item_keyword（商品×キーワードの組）。" +
+              "RPP標準形式では item（商品別・キーワード別レポート）、keyword と item_keyword（キーワード別レポートのみ）が使える"
+          ),
+        format: z
+          .enum(FORMAT_VALUES)
+          .default("auto")
+          .describe(
+            "auto: RPP標準形式を自動検出し、無ければ汎用CSV。generic: 汎用CSVとして強制（columnMap有効）。rpp_native: RPP標準形式を必須にする"
+          ),
+        attributionWindow: z
+          .enum(ATTRIBUTION_CHOICES)
+          .default("720")
+          .describe(
+            "RPP標準形式の売上集計窓（時間）。既定は720。12または720、both=720を主・12を副として併記。窓をまたいで合算しない"
+          ),
         columnMap: columnMapSchema
           .optional()
           .describe(
-            "標準名 -> CSVヘッダー名 の対応。必要なキーだけ指定でき、省略したキーは標準名と同じ列名を探す。" +
+            "汎用CSV用。標準名 -> CSVヘッダー名 の対応。必要なキーだけ指定でき、省略したキーは標準名と同じ列名を探す。" +
               "未知のキーはエラー。例: {\"keyword\":\"検索ワード\",\"clicks\":\"クリック\",\"cost\":\"費用\"}"
           ),
         targetRoasPercent: z
@@ -165,6 +201,8 @@ export function registerRppTools(server: McpServer): void {
       const result = analyzeRppCsv({
         csvText: args.csvText,
         groupBy: args.groupBy,
+        format: args.format,
+        attributionWindow: args.attributionWindow,
         columnMap: args.columnMap,
         targetRoasPercent: args.targetRoasPercent,
         minClicks: args.minClicks,

@@ -129,7 +129,7 @@ RMS_ENABLE_DANGEROUS_TOOLS=rms_cancel_order,rms_delete_coupon
 
 ## RPP 広告ツール（フェーズ1・読み取り専用）
 
-`rpp_capabilities` と `rpp_csv_analyze`（ユーザー提供の RPP レポート CSV をローカル集計。楽天APIは呼びません）。
+`rpp_capabilities` と `rpp_csv_analyze`（ユーザー提供の RPP レポート CSV をローカル集計。楽天APIは呼びません）。RMS 出力の商品別/キーワード別レポート（前置き付き・CP932→Unicode 変換済みテキスト）を自動検出し、売上集計窓（既定720時間/12時間/両方）と商品×キーワード（`item_keyword`）集計に対応します。
 RPP の予算・CPC・ON/OFF の書き込みツールは、公式API未確認のため **未実装** です。API対応表、CSVスキーマ、未実装の理由は
 [`docs/rpp-advertising.md`](docs/rpp-advertising.md) を参照してください。
 
