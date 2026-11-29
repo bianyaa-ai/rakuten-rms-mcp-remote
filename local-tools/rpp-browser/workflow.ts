@@ -1,7 +1,6 @@
-import { decodeCp932 } from "../../src/rpp/cp932.js";
 import { classifyUrl, pageUrl, type PageName } from "./guards.js";
-import { KINDS, verifyFile, type Expectation, type Kind } from "./verify.js";
-import { readZip } from "./zip.js";
+import { ingestDownload } from "./ingest.js";
+import { KINDS, type Expectation, type Kind } from "./verify.js";
 
 /**
  * READ-ONLY local workflow: identify the store and the download history, then
@@ -149,25 +148,13 @@ export async function runDownloadWorkflow(a: BrowserAdapter, o: WorkflowOptions)
     } catch (e) {
       return stop(kind, "download_failed", `ダウンロードに失敗しました（自動再試行はしません）: ${e instanceof Error ? clip(e.message) : "unknown"}`);
     }
-    let csvBytes: Buffer = Buffer.from(dl.bytes);
-    let entry = dl.suggestedName;
-    if (csvBytes.length >= 2 && csvBytes[0] === 0x50 && csvBytes[1] === 0x4b) {
-      try {
-        const csvs = readZip(csvBytes).filter((e) => e.name.toLowerCase().endsWith(".csv"));
-        if (csvs.length !== 1) return stop(kind, "unexpected_zip_contents", `ZIP内のCSVが ${csvs.length} 件です（1件のはず）`);
-        csvBytes = csvs[0].data;
-        entry = csvs[0].name;
-      } catch (e) {
-        return stop(kind, "bad_zip", e instanceof Error ? e.message : "ZIPを読めません");
-      }
-    }
-    const text = decodeCp932(csvBytes);
-    if (text === null) return stop(kind, "undecodable", "CP932として復号できません");
-    const v = verifyFile(kind, text, o.expectations[kind]);
-    if (!v.ok) return stop(kind, "verification_failed", v.errors.join(" / "));
+    const ing = ingestDownload(kind, dl.bytes, dl.suggestedName, o.expectations[kind]);
+    if (!ing.ok) return stop(kind, ing.reason, ing.detail);
+    const { text, entry } = ing;
+    const v = ing;
     const savedAs = await o.save(kind, text);
     completed.push(kind);
-    files.push({ kind, entry: clip(entry), rows: v.rows, period: v.period, savedAs });
+    files.push({ kind, entry, rows: v.rows, period: v.period, savedAs });
     log.push(`${kind}: ${v.rows} rows verified${v.period ? ` (${v.period.start} - ${v.period.end})` : ""}`);
   }
   return { ok: true, files, historyRows, log };

@@ -1,44 +1,40 @@
 /**
- * LOCAL-ONLY, read-only RPP download helper. Run it on the operator's own PC.
+ * LOCAL-ONLY, read-only RPP helper. Run it on the operator's own PC.
  * NOT part of the Railway image (the Dockerfile copies src/ only).
  *
- * STATUS: the Playwright adapter below has NOT been run against the live RMS
- * screens. The workflow is covered only by mock-adapter tests.
+ * Two modes:
+ *  --manifest <file>   OFFLINE: verify + convert files you already downloaded by hand. No browser.
+ *  (default)           BROWSER: read the download-history page and download the matching rows.
  *
- * Safety:
- *  - the operator logs in by hand in a dedicated local browser profile;
- *  - no credentials / cookies / storage are read, printed or exported;
- *  - no remote-debugging port is opened;
- *  - MFA / captcha are never bypassed (the run stops and hands back);
- *  - only downloads of existing files; no ad setting is changed;
- *  - one attempt per download, no automatic retry.
+ * STATUS: the Playwright adapter has NOT been run against the live RMS screens.
+ * The matching rules use text the operator observed; the clickable element
+ * type and DOM are unverified. Anything unclear stops WITHOUT clicking.
  *
- * Usage (after `npm install` in this directory and `npx playwright-core install chromium`):
- *   npx tsx cli.ts --shop "<store name as shown in RMS>" \
- *     --kinds item_report,keyword_report,item_settings,keyword_settings,exclusion_list \
- *     --period 2026-11-01:2026-11-28 --selectors ./selectors.json --out ./rpp-downloads \
- *     --i-confirm-terms-checked
+ * Safety: operator logs in by hand in a dedicated local profile; no credentials / cookies / storage
+ * are read, printed or exported; no remote-debugging port; MFA / captcha are never bypassed;
+ * downloads of existing files only; one attempt per download, no automatic retry.
+ *
+ * Offline:  npx tsx cli.ts --manifest ./manifest.json --out ./rpp-downloads
+ * Browser:  npx tsx cli.ts --shop "<store name as shown>" --period 2026-11-01:2026-11-28 \
+ *             --max-age-minutes 120 [--not-before 2026-11-29T09:00:00+09:00] \
+ *             [--kinds item_report,...] [--inventory-only] --out ./rpp-downloads --i-confirm-terms-checked
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
+import { ingestManifest } from "./manifest.js";
+import { resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
 import { KINDS, type Kind } from "./verify.js";
-import { runDownloadWorkflow, type BrowserAdapter, type Selectors } from "./workflow.js";
 
-function arg(name: string): string | undefined {
+const arg = (name: string): string | undefined => {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
-}
+};
 const flag = (name: string) => process.argv.includes(`--${name}`);
 
-async function loadSelectors(path: string | undefined): Promise<Selectors> {
-  const file = path ?? new URL("./selectors.template.json", import.meta.url).pathname;
-  const j = JSON.parse(await readFile(file, "utf8")) as Selectors;
-  return { shopName: j.shopName ?? null, downloadHistoryRows: j.downloadHistoryRows ?? null, download: { ...Object.fromEntries(KINDS.map((k) => [k, null])), ...j.download } as Selectors["download"], pages: j.pages };
-}
-
-async function playwrightAdapter(profileDir: string): Promise<{ adapter: BrowserAdapter; close: () => Promise<void> }> {
+async function playwrightAdapter(profileDir: string): Promise<{ adapter: HistoryAdapter; close: () => Promise<void> }> {
   const modName = "playwright-core"; // optional local dependency, resolved at runtime only
   let pw: any;
   try {
@@ -50,18 +46,18 @@ async function playwrightAdapter(profileDir: string): Promise<{ adapter: Browser
   const ctx = await pw.chromium.launchPersistentContext(profileDir, { headless: false, acceptDownloads: true });
   const page = ctx.pages()[0] ?? (await ctx.newPage());
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const adapter: BrowserAdapter = {
-    currentUrl: async () => page.url(),
+  const adapter: HistoryAdapter = {
     goto: async (url) => {
       await page.goto(url, { waitUntil: "domcontentloaded" });
     },
-    textOf: async (sel) => {
-      const el = await page.$(sel);
-      return el ? ((await el.textContent()) ?? "") : null;
+    snapshot: async () => {
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined); // best effort, single wait
+      return (await page.evaluate(SNAPSHOT_JS)) as PageSnapshot;
     },
-    textsOf: async (sel) => (await page.$$eval(sel, (els: any[]) => els.map((e) => e.textContent ?? ""))) as string[],
-    download: async (sel, timeoutMs) => {
-      const [dl] = await Promise.all([page.waitForEvent("download", { timeout: timeoutMs }), page.click(sel, { timeout: timeoutMs })]);
+    clickRowAction: async (ref, timeoutMs) => {
+      const handle = (await page.evaluateHandle(resolveJs(ref))).asElement();
+      if (!handle) throw new Error("row_changed: 行の内容がスナップショットと一致しないためクリックしません");
+      const [dl] = await Promise.all([page.waitForEvent("download", { timeout: timeoutMs }), handle.click({ timeout: timeoutMs })]);
       const chunks: Buffer[] = [];
       for await (const c of await dl.createReadStream()) chunks.push(Buffer.from(c));
       return { suggestedName: dl.suggestedFilename(), bytes: Buffer.concat(chunks) };
@@ -71,31 +67,36 @@ async function playwrightAdapter(profileDir: string): Promise<{ adapter: Browser
   return { adapter, close: async () => { rl.close(); await ctx.close(); } };
 }
 
-async function main() {
-  const shop = arg("shop") ?? "";
-  const kinds = (arg("kinds") ?? KINDS.join(",")).split(",").map((s) => s.trim()) as Kind[];
-  if (kinds.some((k) => !(KINDS as readonly string[]).includes(k))) throw new Error(`--kinds は ${KINDS.join(", ")} から選んでください`);
-  const [start, end] = (arg("period") ?? "").split(":");
-  const period = start && end ? { start, end } : undefined;
-  const out = resolve(arg("out") ?? "./rpp-downloads");
-  const profile = resolve(arg("profile") ?? join(homedir(), ".rpp-local-browser-profile"));
-  const selectors = await loadSelectors(arg("selectors"));
-  const expectations = Object.fromEntries(kinds.map((k) => [k, k.endsWith("_report") ? { period } : {}]));
+const saver = (out: string) => async (kind: Kind, text: string) => {
+  await mkdir(out, { recursive: true });
+  const path = join(out, `${kind}.csv`); // fixed names: untrusted file names never reach the path
+  await writeFile(path, text, { encoding: "utf8", mode: 0o600 });
+  return path;
+};
 
-  const { adapter, close } = await playwrightAdapter(profile);
+async function main() {
+  const out = resolve(arg("out") ?? "./rpp-downloads");
+  const manifestPath = arg("manifest");
+  if (manifestPath) {
+    const base = dirname(resolve(manifestPath));
+    const r = await ingestManifest(JSON.parse(await readFile(manifestPath, "utf8")), (p) => readFile(join(base, p)), saver(out));
+    console.log(JSON.stringify(r, null, 2));
+    process.exitCode = r.ok ? 0 : 2;
+    return;
+  }
+  const kinds = (arg("kinds") ?? KINDS.join(",")).split(",").map((s) => s.trim()) as Kind[];
+  const [start, end] = (arg("period") ?? "").split(":");
+  const age = arg("max-age-minutes");
+  const { adapter, close } = await playwrightAdapter(resolve(arg("profile") ?? join(homedir(), ".rpp-local-browser-profile")));
   try {
-    await mkdir(out, { recursive: true });
-    const result = await runDownloadWorkflow(adapter, {
-      expectedShop: shop,
+    const result = await runHistoryDownload(adapter, {
+      expectedShop: arg("shop") ?? "",
       kinds,
-      expectations,
-      selectors,
+      reportPeriod: start && end ? { start, end } : undefined,
+      window: { notBefore: arg("not-before"), notAfter: arg("not-after"), maxAgeMinutes: age ? Number(age) : undefined },
       termsConfirmed: flag("i-confirm-terms-checked"),
-      save: async (kind, text) => {
-        const path = join(out, `${kind}.csv`); // fixed names: untrusted file names never reach the path
-        await writeFile(path, text, { encoding: "utf8", mode: 0o600 });
-        return path;
-      }
+      inventoryOnly: flag("inventory-only"),
+      save: saver(out)
     });
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.ok ? 0 : 2;
