@@ -9,6 +9,7 @@ import {
   analyzeRppCsv
 } from "./analyze.js";
 import { compareRppReports } from "./compare.js";
+import { readbackCheck, verifySettingsReadback } from "./readback.js";
 import { reconcileSettings } from "./settings.js";
 import { draftChangeCsv } from "./csvdraft.js";
 import { MAX_OPERATIONS, cpcBoundsSchema, operationSchema, previewChanges } from "./preview.js";
@@ -21,6 +22,7 @@ export const RPP_TOOL_NAMES = [
   "rpp_csv_analyze",
   "rpp_report_compare",
   "rpp_settings_reconcile",
+  "rpp_verify_readback",
   "rpp_change_preview",
   "rpp_change_csv_draft"
 ] as const;
@@ -302,6 +304,25 @@ export function registerRppTools(server: McpServer): void {
     },
     async (args) => {
       const result = reconcileSettings(args);
+      return asText(result, !result.ok);
+    }
+  );
+
+  server.registerTool(
+    "rpp_verify_readback",
+    {
+      description:
+        "適用後に対象店舗から取得した全件CSV3種を使い、商品・キーワードCPC、キーワード行の削除、除外登録・解除の期待値を照合します。読み取り専用。",
+      inputSchema: z.object({
+        itemSettingsCsv: settingsCsv("反映後の商品設定全件CSV"),
+        keywordSettingsCsv: settingsCsv("反映後のキーワード設定全件CSV"),
+        exclusionListCsv: settingsCsv("反映後の除外商品全件CSV"),
+        checks: z.array(readbackCheck).min(1).max(MAX_OPERATIONS)
+      }),
+      annotations: readOnlyAnnotations
+    },
+    async (args) => {
+      const result = verifySettingsReadback(args);
       return asText(result, !result.ok);
     }
   );

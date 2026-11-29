@@ -274,6 +274,16 @@ describe('browser history workflow (mock adapter)', () => {
     expect((await run(snap({ url: 'https://evil.example/rpp/download' }))).r).toMatchObject({ ok: false, reason: 'wrong_origin' });
   });
 
+  it('stops before clicking when the store changes after planning', async () => {
+    const { adapter, calls } = mock();
+    let count = 0;
+    adapter.snapshot = async () => count++ === 0 ? snap() : snap({ controls: [btn('別の店舗様')] });
+    const { o, saved } = opts();
+    expect(await runHistoryDownload(adapter, o)).toMatchObject({ ok: false, reason: 'history_changed' });
+    expect(calls.click).toEqual([]);
+    expect(saved).toEqual({});
+  });
+
   it('does not retry: a changed row or a failed download stops, keeping earlier verified files', async () => {
     const changed = await run(snap(), {}, { mutateBeforeClick: true });
     expect(changed.r).toMatchObject({ ok: false, stage: 'item_report', reason: 'download_failed' });

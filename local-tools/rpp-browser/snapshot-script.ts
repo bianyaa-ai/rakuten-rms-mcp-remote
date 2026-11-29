@@ -57,5 +57,9 @@ export const resolveJs = (ref: { table: number; row: number; action: number; exp
   const ref = ${JSON.stringify(ref)};
   const t = collect()[ref.table]; const r = t && t.rows[ref.row];
   if (!r || JSON.stringify(r.cells) !== JSON.stringify(ref.expectedCells)) return null;
-  return r.actions[ref.action] || null;
+  const actions = r.actions.filter((el) => nameOf(el).normalize('NFKC') === 'ダウンロード');
+  const target = r.actions[ref.action];
+  if (actions.length !== 1 || actions[0] !== target) return null;
+  const control = info(target);
+  return control.role !== 'other' && control.visible && control.enabled ? target : null;
 })()`;
