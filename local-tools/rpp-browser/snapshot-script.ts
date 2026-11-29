@@ -1,7 +1,8 @@
 /**
  * In-page, read-only scripts for the Playwright adapter (run as strings so this
  * package needs no DOM typings). They only READ the DOM: no click, no input,
- * no storage/cookie access, no network. NOT verified against the live page.
+ * no storage/cookie access, no network. The history DOM and download target
+ * lookup were checked on the live RMS page; actual downloads are separate.
  *
  * Structure collected: tables (table / role=table / role=grid) -> header rows
  * and data rows -> cell texts and the button/link controls inside each row,
@@ -23,6 +24,10 @@ const nameOf = (el) => {
   if (el.tagName.toLowerCase() === 'input') return clean(el.value);
   return clean(el.textContent) || clean(el.getAttribute('title'));
 };
+// RMS renders the history download as an <a> with a click handler and no href.
+const rowActions = (row) => Array.from(row.querySelectorAll(CTRL + ', a:not([href])'))
+  .filter((el) => el.matches(CTRL) || nameOf(el).normalize('NFKC') === 'ダウンロード')
+  .slice(0, 20);
 const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
 const enabled = (el) => !el.matches(':disabled') && el.getAttribute('aria-disabled') !== 'true';
 const info = (el) => ({ role: roleOf(el), name: nameOf(el), visible: visible(el), enabled: enabled(el) });
@@ -35,7 +40,7 @@ const collect = () => Array.from(document.querySelectorAll(TABLE)).slice(0, 20).
     if (cells.length === 0) continue;
     const isHead = !!tr.closest('thead') || cells.every((c) => c.tagName.toLowerCase() === 'th' || c.getAttribute('role') === 'columnheader');
     if (isHead) headerRows.push({ cells: cells.map((c) => clean(c.innerText || c.textContent)), el: tr });
-    else rows.push({ cells: cells.map((c) => clean(c.innerText || c.textContent)), el: tr, actions: Array.from(tr.querySelectorAll(CTRL)).slice(0, 20) });
+    else rows.push({ cells: cells.map((c) => clean(c.innerText || c.textContent)), el: tr, actions: rowActions(tr) });
   }
   return { headerRows, rows };
 });
