@@ -48,6 +48,11 @@ export interface HistoryAdapter {
   /** exactly one click, one download, no retry */
   clickRowAction(ref: RowRef, timeoutMs: number): Promise<{ suggestedName: string; bytes: Uint8Array }>;
   askOperator(message: string): Promise<boolean>;
+  /**
+   * manual-navigation mode: pick the ONE already-open tab showing /rpp/download in the same
+   * browser context. Fail closed when there is none or more than one. No navigation.
+   */
+  selectHistoryPage?(): Promise<{ ok: true } | { ok: false; reason: string; detail: string }>;
 }
 
 // ---------- observed layout (text only) ----------
@@ -114,6 +119,17 @@ export interface HistoryOptions {
   reportPeriod?: { start: string; end: string };
   window: SnapshotWindow;
   termsConfirmed: boolean;
+  /**
+   * Exact history timestamp per kind, as displayed (JST), e.g. { item_report: "2026-11-29 20:48:36" }.
+   * A kind with an exact timestamp needs no window; only that row can be chosen (72h freshness still applies).
+   * Every key must also be in `kinds`.
+   */
+  exactTimestamps?: Partial<Record<Kind, string>>;
+  /**
+   * "direct" (default): open /rpp/download, ask once, read the page as it is.
+   * "manual": never navigate; the operator reaches the history page themselves; one ask, then the unique matching tab is used.
+   */
+  navigation?: "direct" | "manual";
   /** inventory only: list candidates, never click */
   inventoryOnly?: boolean;
   save: (kind: Kind, text: string) => Promise<string>;
@@ -181,6 +197,8 @@ export interface KindPlan {
 function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: HistoryOptions, lower: number, upper: number): KindPlan {
   const tgt = HISTORY_TARGETS[kind];
   const name = norm(tgt.name);
+  const wantTs = o.exactTimestamps?.[kind];
+  const exact = wantTs === undefined ? undefined : (parseHistoryTimestamp(wantTs, o.tzOffsetMinutes) ?? NaN);
   const candidates: Candidate[] = [];
   let sel: { ref: RowRef; timestamp: string }[] = [];
   const fail = (reason: string, detail: string): KindPlan => ({ kind, candidates, outcome: { ok: false, reason, detail } });
@@ -196,6 +214,7 @@ function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: History
     if (ts === null) return fail("row_timestamp_unrecognized", `ダウンロード日時を解釈できません: ${clip(cells[0])}`);
     const rejected: string[] = [];
     if (ts < lower || ts > upper) rejected.push("out_of_window");
+    if (exact !== undefined && ts !== exact) rejected.push("timestamp_mismatch");
     if (cells[1] !== COMPLETE_STATUS) rejected.push("not_complete");
     const period = { label: cells[5], start: cells[6], end: cells[7] };
     if (kind === "item_report" || kind === "keyword_report") {
@@ -216,7 +235,9 @@ function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: History
   }
   if (candidates.length === 0) return fail("no_matching_row", `${tgt.menu} / ${tgt.name} の行が見つかりません（ページ送りは未対応、保存期間は ${HISTORY_RETENTION_HOURS} 時間）`);
   if (sel.length === 0) {
-    const all = new Set(candidates.flatMap((c) => c.rejected));
+    // with an exact timestamp, explain the failure using the row(s) at that timestamp when there are any
+    const atStamp = candidates.filter((c) => !c.rejected.includes("timestamp_mismatch"));
+    const all = new Set((atStamp.length > 0 ? atStamp : candidates).flatMap((c) => c.rejected));
     const reason = all.size === 1 ? [...all][0] : "no_eligible_row";
     const detail = candidates.map((c) => `${c.timestamp} ${c.status}: ${c.rejected.join("+")}`).join(" / ");
     return fail(reason === "out_of_window" ? "stale_snapshot" : reason, `条件に合う行がありません（${detail}）`);
@@ -244,7 +265,11 @@ export function planHistory(
   if (tables.length > 1) return { ok: false, reason: "history_table_ambiguous", detail: `期待する列見出しのテーブルが ${tables.length} 個あります` };
   const now = (o.now ?? Date.now)();
   const w = o.window;
-  const lower = Math.max(w.notBefore ? Date.parse(w.notBefore) : -Infinity, w.maxAgeMinutes ? now - w.maxAgeMinutes * 60_000 : -Infinity);
+  const lower = Math.max(
+    w.notBefore ? Date.parse(w.notBefore) : -Infinity,
+    w.maxAgeMinutes ? now - w.maxAgeMinutes * 60_000 : -Infinity,
+    now - HISTORY_RETENTION_HOURS * 3_600_000 // the page expires records after 72h
+  );
   const upper = w.notAfter ? Date.parse(w.notAfter) : now + 5 * 60_000;
   return { ok: true, plans: o.kinds.map((k) => planKind(k, tables[0].i, tables[0].t, o, lower, upper)) };
 }
@@ -259,14 +284,19 @@ function preflight(o: HistoryOptions): { reason: string; detail: string } | null
     if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(p.start) || !/^\d{4}-\d{2}-\d{2}$/.test(p.end) || p.start > p.end)
       return { reason: "expected_period_missing", detail: "レポートには期待する集計期間（YYYY-MM-DD の start/end）が必要です" };
   }
+  const ex = o.exactTimestamps ?? {};
+  for (const [k, v] of Object.entries(ex))
+    if (!o.kinds.includes(k as Kind) || typeof v !== "string" || parseHistoryTimestamp(v, o.tzOffsetMinutes) === null)
+      return { reason: "bad_exact_timestamps", detail: `exactTimestamps が不正です（kinds にない種類、または YYYY-MM-DD HH:MM:SS 形式でない値）: ${clip(k)}` };
+  const needsWindow = o.kinds.some((k) => ex[k] === undefined);
   const w = o.window;
   const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/;
   for (const v of [w.notBefore, w.notAfter])
     if (v !== undefined && (!iso.test(v) || Number.isNaN(Date.parse(v)))) return { reason: "bad_window", detail: "notBefore/notAfter はオフセット付きISO形式（例 2026-11-29T09:00:00+09:00）で指定してください" };
   if (w.maxAgeMinutes !== undefined && !(w.maxAgeMinutes > 0 && w.maxAgeMinutes <= HISTORY_RETENTION_HOURS * 60))
     return { reason: "bad_window", detail: `maxAgeMinutes は 1〜${HISTORY_RETENTION_HOURS * 60} の範囲で指定してください` };
-  if (w.notBefore === undefined && w.maxAgeMinutes === undefined)
-    return { reason: "window_missing", detail: "古いスナップショットを避けるため notBefore か maxAgeMinutes のどちらかが必要です" };
+  if (needsWindow && w.notBefore === undefined && w.maxAgeMinutes === undefined)
+    return { reason: "window_missing", detail: "古いスナップショットを避けるため、各種類に正確なタイムスタンプ(--at)を指定するか、notBefore か maxAgeMinutes のどちらかが必要です" };
   return null;
 }
 
@@ -281,11 +311,19 @@ export async function runHistoryDownload(a: HistoryAdapter, o: HistoryOptions): 
   const pf = preflight(o);
   if (pf) return stop("preflight", pf.reason, pf.detail);
 
-  // operator logs in locally; nothing is read before they confirm
-  await a.goto(pageUrl("download"));
-  if (!(await a.askOperator("ブラウザで通常どおりRMSにログインし、対象店舗のダウンロード履歴画面(/rpp/download)を表示してから、続行してよければ y を入力してください。")))
-    return stop("login", "operator_declined", "運用者が続行を選びませんでした");
-  await a.goto(pageUrl("download"));
+  // The operator logs in locally; nothing is read before they confirm, and there is exactly one ask.
+  // After the confirmation the page is NOT navigated again (a fresh direct entry can hit an RMS system_error).
+  const manual = o.navigation === "manual";
+  if (manual && !a.selectHistoryPage) return stop("preflight", "manual_mode_unsupported", "このアダプターは手動ナビゲーションに対応していません");
+  if (!manual) await a.goto(pageUrl("download"));
+  const prompt = manual
+    ? "ブラウザで通常どおりRMSにログインし、メインメニューから RPP のダウンロード履歴画面(/rpp/download)を開いたまま、続行してよければ y を入力してください（開いているタブは1つだけにしてください）。"
+    : "ブラウザで通常どおりRMSにログインし、対象店舗のダウンロード履歴画面(/rpp/download)を表示してから、続行してよければ y を入力してください。";
+  if (!(await a.askOperator(prompt))) return stop("login", "operator_declined", "運用者が続行を選びませんでした");
+  if (manual) {
+    const sel = await a.selectHistoryPage!();
+    if (!sel.ok) return stop("history", sel.reason, sel.detail);
+  }
   const snap = await a.snapshot();
   const plan = planHistory(snap, o);
   if (!plan.ok) return stop("history", plan.reason, plan.detail);

@@ -1,0 +1,14 @@
+{
+  "shop": "IWISS TOOLs 楽天市場店",
+  "period": "2026-11-01:2026-11-28",
+  "out": "rpp-2026-11-29",
+  "navigation": "manual",
+  "analyze": true,
+  "timestamps": {
+    "item_report": "2026-11-29 20:48:36",
+    "keyword_report": "2026-11-29 21:37:48",
+    "item_settings": "2026-11-29 21:46:45",
+    "keyword_settings": "2026-11-29 09:30:31",
+    "exclusion_list": "2026-11-29 21:41:05"
+  }
+}
