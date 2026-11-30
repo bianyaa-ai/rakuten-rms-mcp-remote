@@ -63,6 +63,14 @@ npx tsx cli.ts --shop "IWISS TOOLs 楽天市場店" --period 2026-11-01:2026-11-
 
 ### Fresh exports: you request them by hand, the tool finds the new rows (no timestamps to type)
 
+**Live result (operator report, 2026-11-30 JST):** `--fresh-exports` on Windows recorded a baseline of 11 history rows; the five exports were requested by hand exactly once
+(item report 14:32:05, keyword report 14:35:13, item settings 14:37:00, keyword settings 14:37:02, exclusion list 14:37:12); one session downloaded all five CSVs and analyzed the
+reports (folder `rpp-2026-11-30-fresh`). This is the operator's observation, not something the tool or the agent verified independently.
+
+**R-Login start page.** In `--fresh-exports`, `--inspect-report-form` and manual-navigation batch runs, the browser opens the official R-Login page
+(`https://glogin.rms.rakuten.co.jp/`) once at launch, only after `--i-confirm-terms-checked` and after the run's validation passed. Nothing is filled in, RPP is not entered directly,
+and the page is not opened again after you confirm. Invalid runs, `--inventory-only` and `--navigation direct` do not open it; `--no-open-login` keeps the blank start page.
+
 Opt-in `--fresh-exports`. **The tool never opens, fills or submits a report-generation form** (Rakuten's permission for automated generation is not
 established and the form's DOM is not known). You request each export yourself through the normal RMS screens; the tool only reads the history.
 
@@ -86,13 +94,22 @@ npx tsx cli.ts --fresh-exports --shop "IWISS TOOLs 楽天市場店" --period 202
 ```
 Subset: add `--kinds item_report,keyword_report`.
 
+### Mock-only five-export sequence (`export-sequence.ts`, not wired to any browser)
+
+A pure planner plus rehearsal that fixes, with the exact visible labels from the operator's screenshots, what a future automation would have to check before any submit:
+`/rpp/reports` with 集計単位 商品別 or キーワード別, 集計期間 全期間で表示 with both date boxes, 全てを選択, この条件で検索, then 全商品レポートダウンロード / 全キーワードレポートダウンロード;
+`/rpp/items`: 登録済み商品全件ダウンロード, 手動登録済みキーワード全件ダウンロード; `/rpp/exclude`: 全除外商品ダウンロード. Before each submit it verifies the page, the exact store, that each control exists exactly once and is visible and enabled,
+and reads the form back; it stops on anything unknown, ambiguous or unclear and never repeats a submit. It runs only against a test mock (`mockOnly`); **there is no live implementation and none will be added** until
+the `--inspect-report-form` output and Rakuten's permission for automated generation exist. Still unknown: real selectors and roles, the date-box format, what 全てを選択 and the 12時間/720時間 options select, and whether the settings downloads also open the history.
+
 ### Read-only form inspection (`--inspect-report-form`)
 
 Collects **sanitized static evidence only** about the screens `/rpp/reports` (and optionally `/rpp/items`, `/rpp/exclude`) so that a later, separate change could be
 designed from real UI facts: control tag, type, role, a label, visible/enabled, and the option labels of drop-downs. Never collected: input values, option values,
 link targets, HTML, cookies, storage, tokens, URLs with a query; password/hidden/file inputs are skipped; emails and digit runs of 6+ are redacted.
 The tool clicks and types nothing and does not navigate: open each page yourself (one tab per page), answer `y` per page. Store is verified exactly first.
-Output: `form-<page>.json` in a new `--out` folder (never overwritten). Review the JSON before sharing it. Not verified against the live page.
+Prompts are in plain Japanese: `【1/3】` レポート → `【2/3】` 商品・キーワード設定 → `【3/3】` 除外商品, same browser, one tab per screen, `y` + Enter each time.
+Output: `form-reports.json`, `form-items.json`, `form-exclude.json` in the new `--out` folder (never overwritten). Review the files before sharing them. Not verified against the live page.
 ```powershell
 npx tsx cli.ts --inspect-report-form --inspect-pages reports,items,exclude --shop "IWISS TOOLs 楽天市場店" --out rpp-form-2026-11-30 --i-confirm-terms-checked
 ```
