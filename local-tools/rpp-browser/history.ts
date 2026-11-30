@@ -70,7 +70,7 @@ export const HISTORY_TARGETS: Record<Kind, { menu: string; name: string }> = {
 };
 
 export const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, " ").trim();
-const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}…` : s);
+export const clip = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}…` : s);
 
 // ---------- pure parsing ----------
 export function parseHistoryTimestamp(raw: string, tzOffsetMinutes = 540): number | null {
@@ -161,20 +161,20 @@ export interface Stop {
 }
 export interface Success {
   ok: true;
-  mode: "download" | "inventory";
+  mode: "download" | "inventory" | "fresh_exports";
   files: { kind: Kind; rowTimestamp: string; entry: string; rows: number; period: { start: string; end: string } | null; savedAs: string }[];
   inventory: KindInventory[];
   log: string[];
 }
 
-const HANDOFF = [
+export const HANDOFF = [
   "自動化を止めました。ボタンのクリックや広告設定の変更は行っていません（またはここまでの検証済みファイルのみ保存）。",
   "手動で対応する場合: 通常のブラウザでダウンロード画面から対象のファイルを自分でダウンロードし、マニフェスト方式（--manifest）で検証・変換してください。",
   "認証・ログイン画面が出た場合は、運用者がブラウザ上で手動で対応してください（自動で回避しません）。"
 ];
 
 // ---------- page-level checks ----------
-function checkStore(controls: PageControl[], expectedShop: string): { ok: true } | { ok: false; reason: string; detail: string } {
+export function checkStore(controls: PageControl[], expectedShop: string): { ok: true } | { ok: false; reason: string; detail: string } {
   const want = norm(expectedShop);
   const vis = controls.filter((c) => c.visible && (c.role === "button" || c.role === "link")).map((c) => norm(c.name));
   const matches = vis.filter((n) => n === want || n === `${want}様`);
@@ -192,6 +192,18 @@ export interface KindPlan {
   kind: Kind;
   candidates: Candidate[];
   outcome: { ok: true; ref: RowRef; timestamp: string } | { ok: false; reason: string; detail: string };
+}
+
+/** The one download control inside a row (accessible name exactly ダウンロード), and why it is or is not usable. */
+export function rowDownloadAction(actions: PageControl[]): { downloadAction: Candidate["downloadAction"]; idx: number[] } {
+  const idx = actions.map((a, i) => (norm(a.name) === DOWNLOAD_ACTION_NAME ? i : -1)).filter((i) => i >= 0);
+  let downloadAction: Candidate["downloadAction"] = "none";
+  if (idx.length > 1) downloadAction = "multiple";
+  else if (idx.length === 1) {
+    const a = actions[idx[0]];
+    downloadAction = a.role === "other" ? "not_clickable_role" : !a.visible ? "not_visible" : !a.enabled ? "disabled" : "unique_enabled";
+  }
+  return { downloadAction, idx };
 }
 
 function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: HistoryOptions, lower: number, upper: number): KindPlan {
@@ -222,14 +234,7 @@ function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: History
       if (period.label !== norm(REPORT_PERIOD_LABEL) || parseJpDate(period.start) !== want.start || parseJpDate(period.end) !== want.end)
         rejected.push("period_mismatch");
     } else if (period.label !== "-" || period.start !== "-" || period.end !== "-") rejected.push("period_mismatch");
-    // the one download control inside the row (accessible name exactly ダウンロード)
-    const idx = row.actions.map((a, i) => (norm(a.name) === DOWNLOAD_ACTION_NAME ? i : -1)).filter((i) => i >= 0);
-    let downloadAction: Candidate["downloadAction"] = "none";
-    if (idx.length > 1) downloadAction = "multiple";
-    else if (idx.length === 1) {
-      const a = row.actions[idx[0]];
-      downloadAction = a.role === "other" ? "not_clickable_role" : !a.visible ? "not_visible" : !a.enabled ? "disabled" : "unique_enabled";
-    }
+    const { downloadAction, idx } = rowDownloadAction(row.actions);
     candidates.push({ timestamp: cells[0], status: cells[1], period, rejected, downloadAction });
     if (rejected.length === 0) sel.push({ ref: { table: tableIdx, row: r, action: idx[0] ?? -1, expectedCells: row.cells }, timestamp: cells[0] });
   }
@@ -250,19 +255,30 @@ function planKind(kind: Kind, tableIdx: number, table: TableSnapshot, o: History
   return { kind, candidates, outcome: { ok: true, ref: sel[0].ref, timestamp: sel[0].timestamp } };
 }
 
+/** URL, store marker and the one history table. Shared by the download and fresh-export workflows. */
+export function checkHistoryPage(
+  snap: PageSnapshot,
+  expectedShop: string
+): { ok: false; reason: string; detail: string } | { ok: true; table: TableSnapshot; tableIdx: number } {
+  const url = classifyUrl(snap.url);
+  if (!url.ok) return { ok: false, reason: url.reason, detail: url.detail };
+  if (url.page !== "download") return { ok: false, reason: "wrong_page", detail: "ダウンロード履歴ページ(/rpp/download)ではありません" };
+  const store = checkStore(snap.controls, expectedShop);
+  if (!store.ok) return store;
+  const tables = snap.tables.map((t, i) => ({ t, i, cols: resolveColumns(t.headerRows) })).filter((x) => x.cols);
+  if (tables.length === 0) return { ok: false, reason: "history_table_not_found", detail: "期待する列見出し（8列）を持つ履歴テーブルが見つかりません" };
+  if (tables.length > 1) return { ok: false, reason: "history_table_ambiguous", detail: `期待する列見出しのテーブルが ${tables.length} 個あります` };
+  return { ok: true, table: tables[0].t, tableIdx: tables[0].i };
+}
+
 /** Pure planning step: page checks + one plan per requested kind. No clicks. */
 export function planHistory(
   snap: PageSnapshot,
   o: HistoryOptions
 ): { ok: false; reason: string; detail: string } | { ok: true; plans: KindPlan[] } {
-  const url = classifyUrl(snap.url);
-  if (!url.ok) return { ok: false, reason: url.reason, detail: url.detail };
-  if (url.page !== "download") return { ok: false, reason: "wrong_page", detail: "ダウンロード履歴ページ(/rpp/download)ではありません" };
-  const store = checkStore(snap.controls, o.expectedShop);
-  if (!store.ok) return store;
-  const tables = snap.tables.map((t, i) => ({ t, i, cols: resolveColumns(t.headerRows) })).filter((x) => x.cols);
-  if (tables.length === 0) return { ok: false, reason: "history_table_not_found", detail: "期待する列見出し（8列）を持つ履歴テーブルが見つかりません" };
-  if (tables.length > 1) return { ok: false, reason: "history_table_ambiguous", detail: `期待する列見出しのテーブルが ${tables.length} 個あります` };
+  const page = checkHistoryPage(snap, o.expectedShop);
+  if (!page.ok) return page;
+  const tables = [{ t: page.table, i: page.tableIdx }];
   const now = (o.now ?? Date.now)();
   const w = o.window;
   const lower = Math.max(
@@ -274,7 +290,7 @@ export function planHistory(
   return { ok: true, plans: o.kinds.map((k) => planKind(k, tables[0].i, tables[0].t, o, lower, upper)) };
 }
 
-function preflight(o: HistoryOptions): { reason: string; detail: string } | null {
+export function preflight(o: HistoryOptions): { reason: string; detail: string } | null {
   if (!o.termsConfirmed) return { reason: "permission_not_confirmed", detail: "楽天の利用規約・権限（自動操作の可否）の確認が未了です" };
   if (o.expectedShop.trim() === "") return { reason: "expected_shop_missing", detail: "期待する店舗名が空です" };
   if (o.kinds.length === 0 || o.kinds.some((k) => !(KINDS as readonly string[]).includes(k)) || new Set(o.kinds).size !== o.kinds.length)
@@ -298,6 +314,30 @@ function preflight(o: HistoryOptions): { reason: string; detail: string } | null
   if (needsWindow && w.notBefore === undefined && w.maxAgeMinutes === undefined)
     return { reason: "window_missing", detail: "古いスナップショットを避けるため、各種類に正確なタイムスタンプ(--at)を指定するか、notBefore か maxAgeMinutes のどちらかが必要です" };
   return null;
+}
+
+export type Downloaded =
+  | { ok: true; entry: string; rows: number; period: { start: string; end: string } | null; savedAs: string }
+  | { ok: false; reason: string; detail: string };
+
+/** One click (no retry), then the shared ingest/verification, then save. Used by every workflow. */
+export async function downloadAndVerify(
+  a: HistoryAdapter,
+  kind: Kind,
+  ref: RowRef,
+  reportPeriod: { start: string; end: string } | undefined,
+  save: (kind: Kind, text: string) => Promise<string>,
+  timeoutMs = 60_000
+): Promise<Downloaded> {
+  let dl;
+  try {
+    dl = await a.clickRowAction(ref, timeoutMs);
+  } catch (e) {
+    return { ok: false, reason: "download_failed", detail: `ダウンロードに失敗しました（自動再試行はしません）: ${e instanceof Error ? clip(e.message) : "unknown"}` };
+  }
+  const ing = ingestDownload(kind, dl.bytes, dl.suggestedName, kind === "item_report" || kind === "keyword_report" ? { period: reportPeriod } : {});
+  if (!ing.ok) return { ok: false, reason: ing.reason, detail: ing.detail };
+  return { ok: true, entry: ing.entry, rows: ing.rows, period: ing.period, savedAs: await save(kind, ing.text) };
 }
 
 export async function runHistoryDownload(a: HistoryAdapter, o: HistoryOptions): Promise<Success | Stop> {
@@ -342,18 +382,10 @@ export async function runHistoryDownload(a: HistoryAdapter, o: HistoryOptions): 
         JSON.stringify(checked.ref.expectedCells) !== JSON.stringify(p.outcome.ref.expectedCells)) {
       return stop(p.kind, "history_changed", "ダウンロード直前に店舗・履歴行・操作の一致を確認できませんでした", inventory);
     }
-    let dl;
-    try {
-      dl = await a.clickRowAction(checked.ref, o.timeoutMs ?? 60_000);
-    } catch (e) {
-      return stop(p.kind, "download_failed", `ダウンロードに失敗しました（自動再試行はしません）: ${e instanceof Error ? clip(e.message) : "unknown"}`, inventory);
-    }
-    const exp = p.kind === "item_report" || p.kind === "keyword_report" ? { period: o.reportPeriod } : {};
-    const ing = ingestDownload(p.kind, dl.bytes, dl.suggestedName, exp);
+    const ing = await downloadAndVerify(a, p.kind, checked.ref, o.reportPeriod, o.save, o.timeoutMs);
     if (!ing.ok) return stop(p.kind, ing.reason, ing.detail, inventory);
-    const savedAs = await o.save(p.kind, ing.text);
     completed.push(p.kind);
-    files.push({ kind: p.kind, rowTimestamp: p.outcome.timestamp, entry: ing.entry, rows: ing.rows, period: ing.period, savedAs });
+    files.push({ kind: p.kind, rowTimestamp: p.outcome.timestamp, entry: ing.entry, rows: ing.rows, period: ing.period, savedAs: ing.savedAs });
     log.push(`${p.kind}: ${ing.rows} rows verified${ing.period ? ` (${ing.period.start} - ${ing.period.end})` : ""}`);
   }
   return { ok: true, mode: "download", files, inventory, log };

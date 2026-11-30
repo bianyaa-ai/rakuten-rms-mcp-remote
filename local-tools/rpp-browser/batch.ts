@@ -89,3 +89,13 @@ export function buildPlan(cfg: BatchInput | null, f: FlagValues, analyzeFlag: bo
     analyze: analyzeFlag || c.analyze === true
   };
 }
+
+/** --fresh-exports is manual-navigation only, needs no timestamps/window, and cannot be inventory-only. */
+export function freshModeError(plan: BatchPlan, o: { inventoryOnly: boolean; navigationFlag: string | undefined }): string | null {
+  if (Object.keys(plan.exactTimestamps).length > 0) return "--fresh-exports は --at / timestamps と併用できません（新しい行は自動で特定します）";
+  if (plan.window.maxAgeMinutes !== undefined || plan.window.notBefore !== undefined || plan.window.notAfter !== undefined)
+    return "--fresh-exports では --max-age-minutes / --not-before / --not-after は使いません";
+  if (o.navigationFlag === "direct") return "--fresh-exports は --navigation manual 専用です";
+  if (o.inventoryOnly) return "--fresh-exports は --inventory-only と併用できません";
+  return null;
+}

@@ -20,6 +20,11 @@
  *     --at "item_report=2026-11-29 20:48:36" --at "exclusion_list=2026-11-29 21:41:05" --i-confirm-terms-checked
  *   (flags override the config; --kinds defaults to the kinds that have --at; the terms flag is never read from a file)
  *
+ * Fresh exports (opt-in; you request each export by hand in RMS, the tool finds the ONE new row per kind, no timestamps typed):
+ *   npx tsx cli.ts --fresh-exports --shop "<store>" --period 2026-11-01:2026-11-29 --analyze --out rpp-new --i-confirm-terms-checked
+ * Read-only form inspection (sanitized static labels only, no clicks):
+ *   npx tsx cli.ts --inspect-report-form [--inspect-pages reports,items,exclude] --shop "<store>" --out rpp-form --i-confirm-terms-checked
+ *
  * Offline:  npx tsx cli.ts --manifest ./manifest.json --out ./rpp-downloads
  * Browser:  npx tsx cli.ts --shop "<store name as shown>" --period 2026-11-01:2026-11-28 \
  *             --max-age-minutes 120 [--not-before 2026-11-29T09:00:00+09:00] \
@@ -30,11 +35,13 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { buildPlan, type BatchInput } from "./batch.js";
-import { classifyUrl } from "./guards.js";
+import { buildPlan, freshModeError, type BatchInput } from "./batch.js";
+import { runFreshExports } from "./fresh.js";
+import { INSPECT_PAGES, runFormInspection, type FormInspectAdapter, type InspectPage, type RawForm } from "./inspect.js";
+import { classifyUrl, type PageName } from "./guards.js";
 import { runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
 import { ingestManifest } from "./manifest.js";
-import { resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
+import { INSPECT_JS, resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
 import { KINDS, type Kind } from "./verify.js";
 
 const arg = (name: string): string | undefined => {
@@ -44,7 +51,7 @@ const arg = (name: string): string | undefined => {
 const flag = (name: string) => process.argv.includes(`--${name}`);
 const argAll = (name: string): string[] => process.argv.flatMap((v, i) => (v === `--${name}` && process.argv[i + 1] !== undefined ? [process.argv[i + 1]] : []));
 
-async function playwrightAdapter(profileDir: string): Promise<{ adapter: HistoryAdapter; close: () => Promise<void> }> {
+async function playwrightAdapter(profileDir: string): Promise<{ adapter: HistoryAdapter & FormInspectAdapter; close: () => Promise<void> }> {
   const modName = "playwright-core"; // optional local dependency, resolved at runtime only
   let pw: any;
   try {
@@ -56,7 +63,23 @@ async function playwrightAdapter(profileDir: string): Promise<{ adapter: History
   const ctx = await pw.chromium.launchPersistentContext(profileDir, { headless: false, acceptDownloads: true });
   let page = ctx.pages()[0] ?? (await ctx.newPage());
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const adapter: HistoryAdapter = {
+  // the ONE open tab on exactly /rpp/<name> in this browser context; no navigation
+  const selectTab = async (name: PageName) => {
+    const tabs = (ctx.pages() as any[]).filter((p) => {
+      const v = classifyUrl(p.url());
+      return v.ok && v.page === name;
+    });
+    if (tabs.length === 0) return { ok: false as const, reason: "history_tab_not_found", detail: `/rpp/${name} を表示しているタブがありません` };
+    if (tabs.length > 1) return { ok: false as const, reason: "history_tab_ambiguous", detail: `/rpp/${name} のタブが ${tabs.length} 個あります。1つにしてください` };
+    page = tabs[0];
+    return { ok: true as const };
+  };
+  const adapter: HistoryAdapter & FormInspectAdapter = {
+    selectPage: selectTab,
+    inspectForm: async () => {
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+      return (await page.evaluate(INSPECT_JS)) as RawForm;
+    },
     goto: async (url) => {
       await page.goto(url, { waitUntil: "domcontentloaded" });
     },
@@ -73,17 +96,7 @@ async function playwrightAdapter(profileDir: string): Promise<{ adapter: History
       return { suggestedName: dl.suggestedFilename(), bytes: Buffer.concat(chunks) };
     },
     askOperator: async (msg) => (await rl.question(`${msg} [y/N] `)).trim().toLowerCase() === "y",
-    // manual navigation: the unique open tab already showing /rpp/download in THIS browser context; no navigation
-    selectHistoryPage: async () => {
-      const tabs = (ctx.pages() as any[]).filter((p) => {
-        const v = classifyUrl(p.url());
-        return v.ok && v.page === "download";
-      });
-      if (tabs.length === 0) return { ok: false, reason: "history_tab_not_found", detail: "/rpp/download を表示しているタブがありません" };
-      if (tabs.length > 1) return { ok: false, reason: "history_tab_ambiguous", detail: `/rpp/download のタブが ${tabs.length} 個あります。1つにしてください` };
-      page = tabs[0];
-      return { ok: true };
-    }
+    selectHistoryPage: () => selectTab("download")
   };
   return { adapter, close: async () => { rl.close(); await ctx.close(); } };
 }
@@ -136,15 +149,45 @@ async function main() {
     await showResult(r, plan.analyze);
     return;
   }
+  const profileDir = resolve(arg("profile") ?? join(homedir(), ".rpp-local-browser-profile"));
+  if (flag("inspect-report-form")) {
+    // read-only, sanitized static labels of the exact RPP screens; no clicks, manual navigation
+    const pages = (arg("inspect-pages") ?? "reports").split(",").map((x) => x.trim()) as InspectPage[];
+    if (pages.some((x) => !(INSPECT_PAGES as readonly string[]).includes(x))) throw new Error(`--inspect-pages は ${INSPECT_PAGES.join(", ")} から選んでください`);
+    for (const pg of pages) if (await access(join(out, `form-${pg}.json`)).then(() => true, () => false)) throw new Error(`出力先に form-${pg}.json が既にあります。新しい --out ディレクトリを指定してください: ${out}`);
+    const { adapter, close } = await playwrightAdapter(profileDir);
+    try {
+      const r = await runFormInspection(adapter, {
+        expectedShop: plan.shop, pages, termsConfirmed: flag("i-confirm-terms-checked"),
+        save: async (pg, json) => { await mkdir(out, { recursive: true }); const path = join(out, `form-${pg}.json`); await writeFile(path, json, { encoding: "utf8", mode: 0o600, flag: "wx" }); return path; }
+      });
+      console.log(JSON.stringify(r.ok ? { ok: true, pages: r.pages.map((x) => ({ page: x.page, itemCount: x.itemCount, savedAs: x.savedAs })), log: r.log } : r, null, 2));
+      process.exitCode = r.ok ? 0 : 2;
+    } finally {
+      await close();
+    }
+    return;
+  }
+  const fresh = flag("fresh-exports");
+  if (fresh) {
+    const err = freshModeError(plan, { inventoryOnly: flag("inventory-only"), navigationFlag: arg("navigation") ?? cfg?.navigation });
+    if (err) throw new Error(err);
+  }
   // use a NEW output directory per run so old downloads are never mixed with new ones
   for (const kind of plan.kinds) {
     const exists = await access(join(out, `${kind}.csv`)).then(() => true, () => false);
     if (exists) throw new Error(`出力先に ${kind}.csv が既にあります。古いデータと混ざらないよう、新しい --out ディレクトリを指定してください: ${out}`);
   }
   // ONE browser, ONE operator confirmation, files downloaded one after another, closed once in `finally`
-  const { adapter, close } = await playwrightAdapter(resolve(arg("profile") ?? join(homedir(), ".rpp-local-browser-profile")));
+  const { adapter, close } = await playwrightAdapter(profileDir);
   try {
-    const result = await runHistoryDownload(adapter, {
+    const maxRun = arg("max-run-minutes");
+    const result = fresh
+      ? await runFreshExports(adapter, {
+          expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: flag("i-confirm-terms-checked"),
+          maxRunMinutes: maxRun ? Number(maxRun) : undefined, save: saver(out)
+        })
+      : await runHistoryDownload(adapter, {
       expectedShop: plan.shop,
       kinds: plan.kinds,
       reportPeriod: plan.reportPeriod,
