@@ -16,7 +16,7 @@ Playwright is an optional local dependency of this directory only.
    (kind, headers, report period, row count); nothing is written unless all pass. The decoded UTF-8 CSVs are saved as
    `<kind>.csv` for `rpp_csv_analyze` / `rpp_settings_reconcile`. Any subset is allowed; missing kinds are listed.
 
-2. **Download-history page (browser, NOT yet run against the live page).** No selector configuration. On
+2. **Download-history page (browser; the operator reports a successful item_report download on Windows, the other four files are not yet confirmed live).** No selector configuration. On
    `https://ad.rms.rakuten.co.jp/rpp/download` it finds, by rendered text only:
    - the one table whose headers are `ダウンロード日時 / ステータス / ダウンロード / メニュー / ダウンロード名 / 検索条件 (集計期間 / 開始 / 終了)`;
    - the store button (`<店舗名>様`) and no other store shown;
@@ -32,8 +32,34 @@ Playwright is an optional local dependency of this directory only.
      [--inventory-only] --out ./rpp-downloads --i-confirm-terms-checked
    ```
    `--inventory-only` reads the page and lists candidates per file with the reason each was rejected; it clicks nothing.
-   A time window (`--max-age-minutes` up to 4320, the page keeps records 72 hours, and/or `--not-before`) is required.
-   Timestamps on the page are assumed JST.
+   A time window (`--max-age-minutes` up to 4320, the page keeps records 72 hours, and/or `--not-before`) is required
+   for every kind that has no exact timestamp (below). Timestamps on the page are assumed JST.
+
+### Batch of several files: one browser, one login, exact history rows (Windows PowerShell)
+
+Use this when the history has several rows for the same file (duplicates, different times). Per file you give the **exact
+`ダウンロード日時` shown on the page** (JST, `YYYY-MM-DD HH:MM:SS`); only that row can be picked. It must still be 完了, within 72 hours,
+the right store, and for reports the exact period. If any requested file is missing, duplicated or ambiguous, **nothing is clicked**.
+
+- The browser is launched once, the operator is asked once, the files are downloaded one after another (each row is re-checked just before its click),
+  and the browser is closed once. After the confirmation the page is not navigated again.
+- `--navigation manual` (recommended): the tool never opens a page. Log in to RMS yourself, go through the main menu to RPP and the
+  download history (`/rpp/download`), leave exactly that one tab open, then answer `y` once. The unique `/rpp/download` tab in the same
+  browser window is used; none or several tabs stops the run. (A fresh direct entry to `/rpp/download` was observed to show an RMS `system_error`.)
+- Use a **new `--out` directory every run**; the tool refuses to overwrite an existing `<kind>.csv` so old data is never mixed in.
+- `--analyze` analyzes the two report types separately (item and keyword are never summed).
+- Add `--i-confirm-terms-checked` only after you have verified that Rakuten's terms/permission allow this. It is never read from a file.
+
+All five (edit `batch.example.json`, whose rows are the five observed 2026-11-29 JST rows; flags override the file):
+```powershell
+npx tsx cli.ts --config .\batch.example.json --i-confirm-terms-checked
+```
+Only the remaining four (item_report already saved), one line, new folder:
+```powershell
+npx tsx cli.ts --shop "IWISS TOOLs 楽天市場店" --period 2026-11-01:2026-11-28 --navigation manual --analyze --out rpp-2026-11-29-b --at "keyword_report=2026-11-29 21:37:48" --at "item_settings=2026-11-29 21:46:45" --at "keyword_settings=2026-11-29 09:30:31" --at "exclusion_list=2026-11-29 21:41:05" --i-confirm-terms-checked
+```
+`--kinds` defaults to the kinds that have `--at`. Add `--inventory-only` to list candidates without clicking. Records expire on the page after 72 hours
+(the `keyword_settings` row of 2026-11-29 09:30:31 is gone after 2026-12-02 09:30 JST); then request the export again and use the new timestamp.
 
 Setup for the browser mode: `npm install` here, `npx playwright-core install chromium`. A dedicated local profile is used; log in
 yourself when prompted. No credentials, cookies or storage are read, printed or exported; no debugging port is opened; MFA/captcha are never bypassed.
