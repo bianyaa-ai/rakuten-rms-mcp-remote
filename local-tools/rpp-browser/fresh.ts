@@ -132,6 +132,15 @@ function findNew(table: TableSnapshot, tableIdx: number, kind: Kind, baseline: B
   return { candidates, outcome: { ok: true, ref: { table: tableIdx, row: fresh[0].idx, action: idx[0], expectedCells: fresh[0].row.cells }, timestamp: fresh[0].cells[0] } };
 }
 
+/** Shared validation (terms, store, kinds, report period, run window). Also used by the CLI BEFORE the browser is launched. */
+export function freshPreflight(o: Pick<FreshOptions, "expectedShop" | "kinds" | "reportPeriod" | "termsConfirmed" | "maxRunMinutes">): { reason: string; detail: string } | null {
+  const pf = preflight({ ...o, save: async () => "", window: { maxAgeMinutes: 1 }, exactTimestamps: undefined, navigation: "manual" });
+  if (pf) return pf;
+  const maxRun = o.maxRunMinutes ?? 120;
+  if (!(maxRun > 0 && maxRun <= 180)) return { reason: "bad_run_window", detail: "maxRunMinutes は 1〜180 の範囲で指定してください" };
+  return null;
+}
+
 export async function runFreshExports(a: HistoryAdapter, o: FreshOptions): Promise<Success | Stop> {
   const log: string[] = [];
   const completed: Kind[] = [];
@@ -141,11 +150,9 @@ export async function runFreshExports(a: HistoryAdapter, o: FreshOptions): Promi
     log.push(`STOP ${stage}: ${reason}`);
     return { ok: false, stage, reason, detail, handoff: [...HANDOFF, "--fresh-exports を使わず、完了後の履歴の日時を --at で指定して取得できます。"], completed, inventory, log };
   };
-  // shared validation (terms, store, kinds, report period); the window rules do not apply here
-  const pf = preflight({ ...o, window: { maxAgeMinutes: 1 }, exactTimestamps: undefined, navigation: "manual" });
   const maxRun = o.maxRunMinutes ?? 120;
+  const pf = freshPreflight(o);
   if (pf) return stop("preflight", pf.reason, pf.detail);
-  if (!(maxRun > 0 && maxRun <= 180)) return stop("preflight", "bad_run_window", "maxRunMinutes は 1〜180 の範囲で指定してください");
   if (!a.selectHistoryPage) return stop("preflight", "manual_mode_unsupported", "このアダプターは手動ナビゲーションに対応していません");
 
   // ask 1: login + open the history; baseline

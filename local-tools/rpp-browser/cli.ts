@@ -25,6 +25,9 @@
  * Read-only form inspection (sanitized static labels only, no clicks):
  *   npx tsx cli.ts --inspect-report-form [--inspect-pages reports,items,exclude] --shop "<store>" --out rpp-form --i-confirm-terms-checked
  *
+ * In manual / fresh / inspect runs the official R-Login page is opened once at launch (after the terms flag and validation);
+ * --no-open-login keeps the blank start page. It is never reopened and never filled in.
+ *
  * Offline:  npx tsx cli.ts --manifest ./manifest.json --out ./rpp-downloads
  * Browser:  npx tsx cli.ts --shop "<store name as shown>" --period 2026-11-01:2026-11-28 \
  *             --max-age-minutes 120 [--not-before 2026-11-29T09:00:00+09:00] \
@@ -36,10 +39,11 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { buildPlan, freshModeError, type BatchInput } from "./batch.js";
-import { runFreshExports } from "./fresh.js";
-import { INSPECT_PAGES, runFormInspection, type FormInspectAdapter, type InspectPage, type RawForm } from "./inspect.js";
+import { freshPreflight, runFreshExports } from "./fresh.js";
+import { R_LOGIN_URL, shouldOpenLogin } from "./login.js";
+import { INSPECT_PAGES, inspectPreflight, runFormInspection, type FormInspectAdapter, type InspectPage, type RawForm } from "./inspect.js";
 import { classifyUrl, type PageName } from "./guards.js";
-import { runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
+import { preflight, runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
 import { ingestManifest } from "./manifest.js";
 import { INSPECT_JS, resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
 import { KINDS, type Kind } from "./verify.js";
@@ -51,7 +55,7 @@ const arg = (name: string): string | undefined => {
 const flag = (name: string) => process.argv.includes(`--${name}`);
 const argAll = (name: string): string[] => process.argv.flatMap((v, i) => (v === `--${name}` && process.argv[i + 1] !== undefined ? [process.argv[i + 1]] : []));
 
-async function playwrightAdapter(profileDir: string): Promise<{ adapter: HistoryAdapter & FormInspectAdapter; close: () => Promise<void> }> {
+async function playwrightAdapter(profileDir: string, openLogin: boolean): Promise<{ adapter: HistoryAdapter & FormInspectAdapter; close: () => Promise<void> }> {
   const modName = "playwright-core"; // optional local dependency, resolved at runtime only
   let pw: any;
   try {
@@ -63,6 +67,11 @@ async function playwrightAdapter(profileDir: string): Promise<{ adapter: History
   const ctx = await pw.chromium.launchPersistentContext(profileDir, { headless: false, acceptDownloads: true });
   let page = ctx.pages()[0] ?? (await ctx.newPage());
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  if (openLogin) {
+    // once, at launch only: the official R-Login page. No autofill, no RPP entry, never reopened after the operator confirms.
+    await page.goto(R_LOGIN_URL, { waitUntil: "domcontentloaded" });
+    console.log("R-Loginを開きました。ご自身でログインしてください（このツールはID・パスワードを入力しません）。");
+  }
   // the ONE open tab on exactly /rpp/<name> in this browser context; no navigation
   const selectTab = async (name: PageName) => {
     const tabs = (ctx.pages() as any[]).filter((p) => {
@@ -155,13 +164,18 @@ async function main() {
     const pages = (arg("inspect-pages") ?? "reports").split(",").map((x) => x.trim()) as InspectPage[];
     if (pages.some((x) => !(INSPECT_PAGES as readonly string[]).includes(x))) throw new Error(`--inspect-pages は ${INSPECT_PAGES.join(", ")} から選んでください`);
     for (const pg of pages) if (await access(join(out, `form-${pg}.json`)).then(() => true, () => false)) throw new Error(`出力先に form-${pg}.json が既にあります。新しい --out ディレクトリを指定してください: ${out}`);
-    const { adapter, close } = await playwrightAdapter(profileDir);
+    const termsOk = flag("i-confirm-terms-checked");
+    const { adapter, close } = await playwrightAdapter(profileDir, shouldOpenLogin({
+      mode: "inspect", navigation: "manual", inventoryOnly: false, termsConfirmed: termsOk, optOut: flag("no-open-login"),
+      valid: inspectPreflight({ expectedShop: plan.shop, pages, termsConfirmed: termsOk }) === null
+    }));
     try {
       const r = await runFormInspection(adapter, {
         expectedShop: plan.shop, pages, termsConfirmed: flag("i-confirm-terms-checked"),
         save: async (pg, json) => { await mkdir(out, { recursive: true }); const path = join(out, `form-${pg}.json`); await writeFile(path, json, { encoding: "utf8", mode: 0o600, flag: "wx" }); return path; }
       });
       console.log(JSON.stringify(r.ok ? { ok: true, pages: r.pages.map((x) => ({ page: x.page, itemCount: x.itemCount, savedAs: x.savedAs })), log: r.log } : r, null, 2));
+      if (r.ok) console.log(`保存しました: ${r.pages.map((x) => x.savedAs).join(" / ")}\n共有する前にファイルを開き、個人情報や店舗の機密がないか確認してください。`);
       process.exitCode = r.ok ? 0 : 2;
     } finally {
       await close();
@@ -179,9 +193,16 @@ async function main() {
     if (exists) throw new Error(`出力先に ${kind}.csv が既にあります。古いデータと混ざらないよう、新しい --out ディレクトリを指定してください: ${out}`);
   }
   // ONE browser, ONE operator confirmation, files downloaded one after another, closed once in `finally`
-  const { adapter, close } = await playwrightAdapter(profileDir);
+  const maxRun = arg("max-run-minutes");
+  const termsOk = flag("i-confirm-terms-checked");
+  const valid = fresh
+    ? freshPreflight({ expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: termsOk, maxRunMinutes: maxRun ? Number(maxRun) : undefined }) === null
+    : preflight({ expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, exactTimestamps: plan.exactTimestamps, navigation: plan.navigation, window: plan.window, termsConfirmed: termsOk, inventoryOnly: flag("inventory-only"), save: async () => "" }) === null;
+  const { adapter, close } = await playwrightAdapter(profileDir, shouldOpenLogin({
+    mode: fresh ? "fresh" : "history", navigation: fresh ? "manual" : plan.navigation, inventoryOnly: flag("inventory-only"),
+    termsConfirmed: termsOk, optOut: flag("no-open-login"), valid
+  }));
   try {
-    const maxRun = arg("max-run-minutes");
     const result = fresh
       ? await runFreshExports(adapter, {
           expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: flag("i-confirm-terms-checked"),

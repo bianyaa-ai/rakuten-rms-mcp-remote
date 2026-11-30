@@ -49,6 +49,11 @@ export interface InspectedPage {
   note: string;
 }
 
+const PAGE_JA: Record<InspectPage, string> = {
+  reports: "レポート（全商品／全キーワードレポートのダウンロードがある画面）",
+  items: "商品・キーワード設定",
+  exclude: "除外商品"
+};
 const SKIP_TYPES = new Set(["password", "hidden", "file"]);
 const REDACT = /[^\s@]+@[^\s@]+|\d{6,}|(?:token|secret|password|passwd|cookie)\S*/gi;
 
@@ -88,6 +93,15 @@ export type InspectResult =
   | { ok: true; pages: (InspectedPage & { savedAs: string })[]; log: string[] }
   | { ok: false; stage: string; reason: string; detail: string; handoff: string[]; completed: InspectPage[]; log: string[] };
 
+/** Shared validation; also used by the CLI BEFORE the browser is launched. */
+export function inspectPreflight(o: Pick<InspectOptions, "expectedShop" | "pages" | "termsConfirmed">): { reason: string; detail: string } | null {
+  if (!o.termsConfirmed) return { reason: "permission_not_confirmed", detail: "楽天の利用規約・権限（自動操作の可否）の確認が未了です" };
+  if (o.expectedShop.trim() === "") return { reason: "expected_shop_missing", detail: "期待する店舗名が空です" };
+  if (o.pages.length === 0 || new Set(o.pages).size !== o.pages.length || o.pages.some((p) => !(INSPECT_PAGES as readonly string[]).includes(p)))
+    return { reason: "bad_pages", detail: `pages は ${INSPECT_PAGES.join(", ")} から重複なく選んでください` };
+  return null;
+}
+
 export async function runFormInspection(a: FormInspectAdapter, o: InspectOptions): Promise<InspectResult> {
   const log: string[] = [];
   const done: (InspectedPage & { savedAs: string })[] = [];
@@ -95,12 +109,16 @@ export async function runFormInspection(a: FormInspectAdapter, o: InspectOptions
     log.push(`STOP ${stage}: ${reason}`);
     return { ok: false, stage, reason, detail, handoff: HANDOFF, completed: done.map((d) => d.page), log };
   };
-  if (!o.termsConfirmed) return stop("preflight", "permission_not_confirmed", "楽天の利用規約・権限（自動操作の可否）の確認が未了です");
-  if (o.expectedShop.trim() === "") return stop("preflight", "expected_shop_missing", "期待する店舗名が空です");
-  if (o.pages.length === 0 || new Set(o.pages).size !== o.pages.length || o.pages.some((p) => !(INSPECT_PAGES as readonly string[]).includes(p)))
-    return stop("preflight", "bad_pages", `pages は ${INSPECT_PAGES.join(", ")} から重複なく選んでください`);
-  for (const page of o.pages) {
-    if (!(await a.askOperator(`ブラウザで通常どおりRMSにログインし、メインメニューから /rpp/${page} を開いたまま（そのタブだけ）、続行してよければ y を入力してください。何もクリック・入力しません。`)))
+  const pf = inspectPreflight(o);
+  if (pf) return stop("preflight", pf.reason, pf.detail);
+  for (const [i, page] of o.pages.entries()) {
+    const first = i === 0
+      ? "開いたブラウザで、ご自身で楽天RMSにログインしてください（IDやパスワードはこのツールには入力しません）。\n"
+      : "同じブラウザのまま、次の画面を開いてください。\n";
+    if (!(await a.askOperator(
+      `【${i + 1}/${o.pages.length}】${first}RMSのメニューから「${PAGE_JA[page]}」（アドレスの末尾が /rpp/${page}）を開いてください。` +
+      `この画面のタブは1つだけにしてください。表示できたらここに戻り、y を入力して Enter を押してください。このツールは画面を一切クリック・入力しません。`
+    )))
       return stop(page, "operator_declined", "運用者が続行を選びませんでした");
     const sel = await a.selectPage(page);
     if (!sel.ok) return stop(page, sel.reason, sel.detail);
