@@ -61,12 +61,51 @@ npx tsx cli.ts --shop "IWISS TOOLs 楽天市場店" --period 2026-11-01:2026-11-
 `--kinds` defaults to the kinds that have `--at`. Add `--inventory-only` to list candidates without clicking. Records expire on the page after 72 hours
 (the `keyword_settings` row of 2026-11-29 09:30:31 is gone after 2026-12-02 09:30 JST); then request the export again and use the new timestamp.
 
+### Fresh exports: you request them by hand, the tool finds the new rows (no timestamps to type)
+
+Opt-in `--fresh-exports`. **The tool never opens, fills or submits a report-generation form** (Rakuten's permission for automated generation is not
+established and the form's DOM is not known). You request each export yourself through the normal RMS screens; the tool only reads the history.
+
+1. Log in yourself, open the download history (`/rpp/download`, the only tab), answer `y` once. The history rows that exist now are recorded as the baseline
+   (including rows still pending; a pending baseline row that completes later is still an old row).
+2. In RMS, request the exports one at a time (`--period` is the report period you pick there). When all are 完了, return to the same history tab,
+   reload it, and answer `y` a second time. There is no second login and no navigation by the tool.
+3. For each kind exactly ONE row must be new (not in the baseline), 完了, the exact period (settings kinds: no period), and inside the run window
+   (baseline time minus 5 min up to the second confirmation plus 5 min; at most `--max-run-minutes`, default 120, max 180). Anything else stops with
+   **no click**: none or several new rows, a new row not ready yet, wrong store or period, a visible enabled next-page control (possible pagination),
+   a row dated in the future (clock mismatch), an identical row that was already in the baseline. There is no "latest row" fallback, no polling, no retry.
+   If a row is not ready, wait, then recover with `--at "kind=YYYY-MM-DD HH:MM:SS"` (batch mode above).
+4. Downloads are sequential, each row is re-checked just before its click against the same baseline, and a failure stops the run and keeps earlier files.
+
+`--fresh-exports` cannot be combined with `--at`, timestamps in a config, `--max-age-minutes/--not-before/--not-after`, `--navigation direct` or `--inventory-only`.
+Row identity is timestamp + menu + name + period columns (no status). Timestamps are assumed JST.
+
+All five, explicit period, new folder:
+```powershell
+npx tsx cli.ts --fresh-exports --shop "IWISS TOOLs 楽天市場店" --period 2026-11-01:2026-11-29 --analyze --out rpp-2026-11-30-fresh --i-confirm-terms-checked
+```
+Subset: add `--kinds item_report,keyword_report`.
+
+### Read-only form inspection (`--inspect-report-form`)
+
+Collects **sanitized static evidence only** about the screens `/rpp/reports` (and optionally `/rpp/items`, `/rpp/exclude`) so that a later, separate change could be
+designed from real UI facts: control tag, type, role, a label, visible/enabled, and the option labels of drop-downs. Never collected: input values, option values,
+link targets, HTML, cookies, storage, tokens, URLs with a query; password/hidden/file inputs are skipped; emails and digit runs of 6+ are redacted.
+The tool clicks and types nothing and does not navigate: open each page yourself (one tab per page), answer `y` per page. Store is verified exactly first.
+Output: `form-<page>.json` in a new `--out` folder (never overwritten). Review the JSON before sharing it. Not verified against the live page.
+```powershell
+npx tsx cli.ts --inspect-report-form --inspect-pages reports,items,exclude --shop "IWISS TOOLs 楽天市場店" --out rpp-form-2026-11-30 --i-confirm-terms-checked
+```
+
 Setup for the browser mode: `npm install` here, `npx playwright-core install chromium`. A dedicated local profile is used; log in
 yourself when prompted. No credentials, cookies or storage are read, printed or exported; no debugging port is opened; MFA/captcha are never bypassed.
 Confirm Rakuten's terms and permission for automated access first (`--i-confirm-terms-checked`).
 
 ## Actual limitations
 
+- Fresh-exports and the form inspector are **not verified live**. Automatic report generation is **not implemented**: it needs Rakuten's permission for automated
+  generation and the real, authenticated DOM of the report form (the `--inspect-report-form` output is the missing evidence).
+- Pagination is only detected through a visible enabled next-page control; history rows expire after 72 hours; times are assumed JST.
 - The matching rules come from text the operator saw. The real element type of the download control, the DOM structure of the table
   (the header and body must be in one `table` / `role=table` / `role=grid`), and pagination are unverified; more than the visible page of history is not read.
 - Which exact rows to trust is decided by your window and period; the downloaded file's own period is checked again afterwards.

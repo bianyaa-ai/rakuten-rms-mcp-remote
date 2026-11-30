@@ -21,7 +21,7 @@ const nameOf = (el) => {
   const al = el.getAttribute('aria-label'); if (al && clean(al)) return clean(al);
   const lb = el.getAttribute('aria-labelledby');
   if (lb) { const t = lb.split(/\\s+/).map((id) => { const e = document.getElementById(id); return e ? e.textContent : ''; }).join(' '); if (clean(t)) return clean(t); }
-  if (el.tagName.toLowerCase() === 'input') return clean(el.value);
+  if (el.tagName.toLowerCase() === 'input') return clean(el.getAttribute('value'));
   return clean(el.textContent) || clean(el.getAttribute('title'));
 };
 // RMS renders the history download as an <a> with a click handler and no href.
@@ -67,4 +67,37 @@ export const resolveJs = (ref: { table: number; row: number; action: number; exp
   if (actions.length !== 1 || actions[0] !== target) return null;
   const control = info(target);
   return control.role !== 'other' && control.visible && control.enabled ? target : null;
+})()`;
+
+/**
+ * READ-ONLY form inspection (static labels only). Never reads input values, option values, hrefs, HTML,
+ * cookies or storage; never clicks or types. Returns control tag/type/role, an accessible label, visibility,
+ * enabled state, and for <select> the option LABELS. password / hidden / file inputs are skipped entirely.
+ * Not verified against the live page.
+ */
+export const INSPECT_JS = `(() => { ${COLLECT}
+  const SKIP = ['password', 'hidden', 'file'];
+  const ITEMS = 'button, a, input, select, textarea, [role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="combobox"], [role="listbox"], [role="option"], [role="switch"], [role="menuitem"]';
+  const labelOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const al = el.getAttribute('aria-label'); if (al && clean(al)) return clean(al);
+    const lb = el.getAttribute('aria-labelledby');
+    if (lb) { const t = lb.split(/\\s+/).map((id) => { const e = document.getElementById(id); return e ? e.textContent : ''; }).join(' '); if (clean(t)) return clean(t); }
+    if (el.id) { const l = document.querySelector('label[for="' + el.id.replace(/"/g, '') + '"]'); if (l && clean(l.textContent)) return clean(l.textContent); }
+    const wrap = el.closest('label'); if (wrap && tag === 'input' && clean(wrap.textContent)) return clean(wrap.textContent);
+    if (tag === 'input' && (type === 'button' || type === 'submit' || type === 'reset')) return clean(el.getAttribute('value'));
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return clean(el.getAttribute('placeholder')) || clean(el.getAttribute('title')) || clean(el.getAttribute('name'));
+    return clean(el.textContent) || clean(el.getAttribute('title'));
+  };
+  const items = [];
+  for (const el of Array.from(document.querySelectorAll(ITEMS)).slice(0, 400)) {
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (tag === 'input' && SKIP.includes(type)) continue;
+    const item = { tag, type, role: (el.getAttribute('role') || '').toLowerCase(), label: labelOf(el), visible: visible(el), enabled: enabled(el) };
+    if (tag === 'select') item.options = Array.from(el.options).slice(0, 100).map((o) => clean(o.textContent));
+    items.push(item);
+  }
+  return { url: location.origin + location.pathname, controls: Array.from(document.querySelectorAll(CTRL)).slice(0, 300).map(info), items };
 })()`;
