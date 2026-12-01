@@ -5,13 +5,14 @@
  */
 import { readdir, lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { MAX_ROWS, analyzeRppCsv } from "./analyze.js";
 import { loadCurrentSettings } from "./settings.js";
-import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary, snapshotPerformance,
+import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary,
   type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
 
 export interface SnapshotConfig { root: string; shop: string }
 export const MAX_SNAPSHOTS = 32;
-const MAX_CATALOGUE_BYTES = 64 * 1024 * 1024;
+export const MAX_CATALOGUE_BYTES = 64 * 1024 * 1024;
 export function snapshotConfig(env: NodeJS.ProcessEnv = process.env): SnapshotConfig | null {
   const shop = env.RPP_SNAPSHOT_SHOP?.trim();
   if (env.RPP_SNAPSHOT_ENABLED !== "1" || !shop) return null;
@@ -74,15 +75,21 @@ export async function dataStatus(config: SnapshotConfig, now = new Date()) {
     missingKinds:all.length?[]:[...SNAPSHOT_KINDS], note:"保存済みデータのみ。RMSからの再取得はしません。" };
 }
 export async function querySnapshot(config: SnapshotConfig, query: {
-  period:SnapshotInput["period"]; view:"summary"|"item_report"|"keyword_report"
+  period:SnapshotInput["period"]; view:"summary"|"item_report"|"keyword_report"; offset?:number; limit?:number
 }, now = new Date()) {
   const list=await catalogue(config,now);
   const selected=selectSnapshot(list,query.period);
   if(!selected) return {ok:false,reason:"period_not_available",requestedPeriod:query.period,
     availablePeriods:list.map(s=>s.payload.period),totals:null};
-  const data=query.view==="summary"?snapshotSummary(selected,query.period):
-    snapshotPerformance(selected,query.view,query.period,50);
-  return {...data,metadata:snapshotMeta(selected,now)};
+  if(query.view==="summary") return {...snapshotSummary(selected,query.period),metadata:snapshotMeta(selected,now)};
+  const offset=query.offset??0, limit=query.limit??50;
+  if(!Number.isInteger(offset)||offset<0||offset>MAX_ROWS||!Number.isInteger(limit)||limit<1||limit>100) throw new Error("invalid_pagination");
+  const result=analyzeRppCsv({csvText:selected.payload.files[query.view].csvText,
+    groupBy:query.view==="item_report"?"item":"item_keyword",format:"rpp_native",attributionWindow:"both",limit:MAX_ROWS});
+  const complete=selected.reports.find(r=>r.kind===query.view)?.attributionComplete===true;
+  return {...result,groups:result.groups.slice(offset,offset+limit).map(g=>({...g,flags:complete?g.flags:[]})),
+    offset,limit,nextOffset:offset+limit<result.groups.length?offset+limit:null,
+    metadata:snapshotMeta(selected,now),attributionComplete:complete};
 }
 export async function querySettings(config: SnapshotConfig, view:"items"|"keywords"|"exclusions", offset=0, limit=50, now=new Date()) {
   if(!Number.isInteger(offset)||offset<0||offset>20000||!Number.isInteger(limit)||limit<1||limit>100) throw new Error("invalid_pagination");
