@@ -1,0 +1,102 @@
+/**
+ * Phase 1 cloud snapshot catalogue. All paths come from trusted server config.
+ * Bounded scan of immutable snapshots; no Rakuten requests or setting changes.
+ * Fail closed if the catalogue needs maintenance or contains a corrupt file.
+ */
+import { readdir, lstat } from "node:fs/promises";
+import { join } from "node:path";
+import { loadCurrentSettings } from "./settings.js";
+import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary, snapshotPerformance,
+  type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
+
+export interface SnapshotConfig { root: string; shop: string }
+export const MAX_SNAPSHOTS = 32;
+const MAX_CATALOGUE_BYTES = 64 * 1024 * 1024;
+export function snapshotConfig(env: NodeJS.ProcessEnv = process.env): SnapshotConfig | null {
+  const shop = env.RPP_SNAPSHOT_SHOP?.trim();
+  if (env.RPP_SNAPSHOT_ENABLED !== "1" || !shop) return null;
+  return { root: "/data/rpp/snapshots", shop };
+}
+export async function catalogue(config: SnapshotConfig, now = new Date()) {
+  let entries;
+  try { entries = await readdir(config.root, { withFileTypes: true }); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
+  const files = entries.filter(e => /^[a-f0-9]{64}\.json$/.test(e.name));
+  if (files.length > MAX_SNAPSHOTS) throw new Error("catalogue_limit");
+  let bytes = 0;
+  for (const file of files) {
+    if (!file.isFile()) throw new Error("invalid_snapshot_file");
+    const info = await lstat(join(config.root, file.name));
+    bytes += info.size;
+    if (!info.isFile() || bytes > MAX_CATALOGUE_BYTES) throw new Error("catalogue_limit");
+  }
+  const snapshots: PreparedSnapshot[] = [];
+  for (const file of files) snapshots.push(await readSnapshot(config.root, file.name.slice(0,-5), config.shop, now));
+  // Prefer the newest reporting end date, then actual report export time,
+  // then acquisition time. Upload time is not reporting freshness.
+  const source = (s: PreparedSnapshot) => Math.min(...s.reports.map(r => Date.parse(r.reportExportedAt)));
+  return snapshots.sort((a,b) => b.payload.period.end.localeCompare(a.payload.period.end) ||
+    source(b)-source(a) || Date.parse(b.payload.acquiredAt)-Date.parse(a.payload.acquiredAt) || a.id.localeCompare(b.id));
+}
+export function snapshotMeta(s: PreparedSnapshot, now = new Date()) {
+  const yesterday = new Date(now.getTime()+9*3600000-86400000).toISOString().slice(0,10);
+  const files = SNAPSHOT_KINDS.map(kind => {
+    const f = s.payload.files[kind];
+    const report = s.reports.find(r => r.kind === kind);
+    const source = Date.parse(report?.reportExportedAt ?? f.sourceExportedAt);
+    return { kind, sha256: f.sha256, bytes: f.bytes, sourceExportedAt: f.sourceExportedAt,
+      reportExportedAt: report?.reportExportedAt ?? null,
+      rows: report?.rows ?? s.settings.files[kind === "item_settings" ? "itemSettings" :
+        kind === "keyword_settings" ? "keywordSettings" : "exclusionList"].dataRows,
+      stale: now.getTime()-source > 24*3600000 };
+  });
+  const freshness = s.payload.period.end < yesterday || files.some(f=>f.stale) ? "stale" : "recent";
+  return { snapshotId:s.id, shop:s.payload.shop, acquiredAt:s.payload.acquiredAt,
+    period:s.payload.period, granularity:s.payload.granularity, freshness, expectedThrough:yesterday,
+    files, missingKinds:[], missingMetrics:s.reports.map(r=>({kind:r.kind,
+      primary:r.totals.partialMetrics, secondary:r.totals.secondaryWindow?.partialMetrics ?? [],
+      missingPrimary:["sales","orders"].filter(k=>r.totals[k as "sales"|"orders"]===null),
+      missingSecondary:["sales","orders"].filter(k=>r.totals.secondaryWindow?.[k as "sales"|"orders"]==null)})),
+    attribution:s.reports.map(r=>({kind:r.kind,complete:r.attributionComplete,completeFromJst:r.attributionCompleteFromJst})),
+    settingsIssueCount:s.settings.issues.length };
+}
+export function selectSnapshot(list: PreparedSnapshot[], period?: SnapshotInput["period"]) {
+  return period ? list.find(s=>s.payload.period.start===period.start && s.payload.period.end===period.end) : list[0];
+}
+export async function dataStatus(config: SnapshotConfig, now = new Date()) {
+  const all = await catalogue(config,now);
+  return { ok:true, readOnly:true, status:all.length?"available":"not_acquired",
+    latest:all[0]?snapshotMeta(all[0],now):null, snapshotCount:all.length,
+    availablePeriods:all.map(s=>({snapshotId:s.id,...s.payload.period,acquiredAt:s.payload.acquiredAt})),
+    missingKinds:all.length?[]:[...SNAPSHOT_KINDS], note:"保存済みデータのみ。RMSからの再取得はしません。" };
+}
+export async function querySnapshot(config: SnapshotConfig, query: {
+  period:SnapshotInput["period"]; view:"summary"|"item_report"|"keyword_report"
+}, now = new Date()) {
+  const list=await catalogue(config,now);
+  const selected=selectSnapshot(list,query.period);
+  if(!selected) return {ok:false,reason:"period_not_available",requestedPeriod:query.period,
+    availablePeriods:list.map(s=>s.payload.period),totals:null};
+  const data=query.view==="summary"?snapshotSummary(selected,query.period):
+    snapshotPerformance(selected,query.view,query.period,50);
+  return {...data,metadata:snapshotMeta(selected,now)};
+}
+export async function querySettings(config: SnapshotConfig, view:"items"|"keywords"|"exclusions", offset=0, limit=50, now=new Date()) {
+  if(!Number.isInteger(offset)||offset<0||offset>20000||!Number.isInteger(limit)||limit<1||limit>100) throw new Error("invalid_pagination");
+  const all=await catalogue(config,now);
+  // Settings refer to latest observed settings, not necessarily latest report period.
+  const settingTime=(s:PreparedSnapshot)=>Math.min(...(["item_settings","keyword_settings","exclusion_list"] as const)
+    .map(k=>Date.parse(s.payload.files[k].sourceExportedAt)));
+  const s=[...all].sort((a,b)=>settingTime(b)-settingTime(a)||Date.parse(b.payload.acquiredAt)-Date.parse(a.payload.acquiredAt))[0];
+  if(!s) return {ok:false,reason:"not_acquired",rows:null};
+  const settings=loadCurrentSettings({itemSettingsCsv:s.payload.files.item_settings.csvText,
+    keywordSettingsCsv:s.payload.files.keyword_settings.csvText,exclusionListCsv:s.payload.files.exclusion_list.csvText});
+  if(!settings.ok) throw new Error("invalid_settings");
+  const rows=view==="items"?[...settings.data.items.values()]:view==="keywords"?[...settings.data.keywords.values()]:
+    [...settings.data.exclusionList.keys()].map(productId=>({productId}));
+  return {ok:true,readOnly:true,view,metadata:snapshotMeta(s,now),total:rows.length,offset,limit,
+    rows:rows.slice(offset,offset+limit),nextOffset:offset+limit<rows.length?offset+limit:null};
+}
