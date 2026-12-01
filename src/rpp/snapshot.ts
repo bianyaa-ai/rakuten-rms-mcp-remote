@@ -36,6 +36,7 @@ const exactKeys = (value: unknown, keys: readonly string[]) =>
   Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
 
 export function prepareSnapshot(input: SnapshotInput, expectedShop: string, now = new Date()) {
+  if (!exactKeys(input, ["shop", "acquiredAt", "period", "files"]) || !exactKeys(input.period, ["start", "end"])) throw new Error("invalid_snapshot_shape");
   if (!expectedShop || input.shop !== expectedShop) throw new Error("shop_mismatch");
   if (!exactKeys(input.files, SNAPSHOT_KINDS)) throw new Error("missing_or_unknown_file");
   const acquiredAt = iso(input.acquiredAt);
@@ -59,6 +60,8 @@ export function prepareSnapshot(input: SnapshotInput, expectedShop: string, now 
     const exported = result.exportedAt?.normalize("NFKC").replace(" ", "T");
     if (!exported) throw new Error("missing_report_export_time:" + kind);
     const reportExportedAt = iso(exported + "+09:00");
+    if (Date.parse(reportExportedAt) > Date.parse(files[kind].sourceExportedAt)) throw new Error("report_export_after_history:" + kind);
+    if (Date.parse(reportExportedAt) < result.end) throw new Error("report_export_before_period_end:" + kind);
     if (Date.parse(reportExportedAt) > Date.parse(acquiredAt)) throw new Error("report_export_after_acquisition:" + kind);
     return { kind, rows: result.analysis.rowCount, reportExportedAt, attributionComplete: result.attributionComplete,
       attributionCompleteFromJst: result.attributionCompleteFromJst, totals: result.totals, warnings: result.analysis.warnings };
