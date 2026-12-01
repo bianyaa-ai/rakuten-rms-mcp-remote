@@ -2,6 +2,7 @@ import { createServer as createRmsServer } from 'rakuten-rms-mcp';
 import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
+import { registerBulkTitleTools } from './bulk-title/index.js';
 import { registerRppTools } from './rpp/index.js';
 
 /**
@@ -19,5 +20,6 @@ export function createUnifiedServer() {
   guardDangerousTools(server);
   registerContentsTools(server);
   registerRppTools(server); // local, read-only RPP CSV analysis (no Rakuten calls)
+  registerBulkTitleTools(server);
   return server;
 }
