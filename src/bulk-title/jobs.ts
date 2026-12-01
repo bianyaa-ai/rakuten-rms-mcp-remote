@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 type Product = { manageNumber: string; title: string; hideItem?: boolean; unlimitedInventoryFlag?: boolean; features?: { displayNormalCartButton?: boolean }; salesPeriod?: unknown; variants?: Record<string,{hidden?: boolean}> };
 type Row = { id: string; before: string; after: string; state: 'pending'|'done'|'failed'|'conflict'|'excluded'|'restored'; reason?: string };
-type Job = { id: string; from: string; to: string; expiresAt: string; phase: 'scanning'|'preview'|'running'|'finished'|'interrupted'|'restoring'; rows: Row[]; scanned: number; error?: string };
+type Job = { id: string; from: string; to: string; expiresAt: string; phase: 'scanning'|'preview'|'running'|'finished'|'interrupted'|'restoring'; rows: Row[]; scanned: number; previewComplete?: boolean; direction?: 'apply'|'restore'; error?: string };
 const active = new Set<string>();
 let busy = false;
 function directory() {
@@ -83,16 +83,18 @@ export function preview(from:string,to:string,expiresAt:string) {
       if(page.results.length!==10 || seen.size>expected!) throw new Error('Incomplete catalog');
       await sleep(1000);
     }
-    j.phase='preview';save(j);
+    j.previewComplete=true;j.phase='preview';save(j);
   });return status(j.id);
 }
 export function execute(id:string,restore=false) {
   if(busy) throw new Error('Another job is active');
   const j=load(id);
   if(!['preview','finished','running','interrupted','restoring'].includes(j.phase)) throw new Error('Preview not complete');
-  if(j.phase==='interrupted' && j.error && !j.rows.some(r=>r.state==='done'||r.state==='failed')) throw new Error('Incomplete preview; create new preview');
+  if(!j.previewComplete) throw new Error('Incomplete preview; create new preview');
+  if(!restore && j.direction==='restore') throw new Error('Rollback has started; create a new preview to apply again');
+  if(restore && !j.direction) throw new Error('No application has been started');
   if(!restore && Date.parse(j.expiresAt)<=Date.now()) throw new Error('Promotion expired');
-  j.phase=restore?'restoring':'running';j.error=undefined;save(j);
+  j.direction=restore?'restore':'apply';j.phase=restore?'restoring':'running';j.error=undefined;save(j);
   launch(j,async()=>{
     const api=createApis();
     for(const row of j.rows){
