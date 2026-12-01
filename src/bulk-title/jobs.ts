@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync } from 
 import { join } from 'node:path';
 
 type Product = { manageNumber: string; title: string; hideItem?: boolean; unlimitedInventoryFlag?: boolean; features?: { displayNormalCartButton?: boolean }; salesPeriod?: unknown; variants?: Record<string,{hidden?: boolean}> };
-type Row = { id: string; before: string; after: string; state: 'pending'|'done'|'failed'|'conflict'|'excluded'|'restored'; reason?: string };
+type Row = { id: string; before: string; after: string; state: 'pending'|'done'|'failed'|'conflict'|'excluded'|'restored'; reason?: string; attempted?: boolean };
 type Job = { id: string; from: string; to: string; expiresAt: string; phase: 'scanning'|'preview'|'running'|'finished'|'interrupted'|'restoring'; rows: Row[]; scanned: number; previewComplete?: boolean; direction?: 'apply'|'restore'; error?: string };
 const active = new Set<string>();
 let busy = false;
@@ -98,14 +98,14 @@ export function execute(id:string,restore=false) {
   launch(j,async()=>{
     const api=createApis();
     for(const row of j.rows){
-      if(restore ? !['done','failed'].includes(row.state) : !['pending','failed'].includes(row.state)) continue;
+      if(restore ? (!row.attempted || !['done','failed'].includes(row.state)) : !['pending','failed'].includes(row.state)) continue;
       if(!restore && Date.parse(j.expiresAt)<=Date.now()) throw new Error('Promotion expired');
       const before=restore?row.after:row.before, after=restore?row.before:row.after;
       try {
         const p=await api.item.get(row.id) as Product;
         if(p.manageNumber!==row.id) throw new Error('Unexpected item');
         if(p.title===after){
-          if(!restore && row.state==='pending'){row.state='conflict';row.reason='Title already changed outside this job';}
+          if(!restore && !row.attempted){row.state='conflict';row.reason='Title already changed outside this job';}
           else {row.state=restore?'restored':'done';row.reason=undefined;}
           save(j);continue;
         }
@@ -115,7 +115,7 @@ export function execute(id:string,restore=false) {
         const latest=await api.item.get(row.id) as Product;
         if(latest.manageNumber!==row.id||latest.title!==before||(!restore&&!saleable(latest))){row.state='conflict';row.reason='Changed during preflight';save(j);continue;}
         // Record intent before PATCH; never blindly retry ambiguous writes.
-        row.state='failed';row.reason='Write pending verification';save(j);
+        row.attempted=true;row.state='failed';row.reason='Write pending verification';save(j);
         await api.item.patch(row.id,{title:after});
         const check=await api.item.get(row.id) as Product;
         if(check.manageNumber!==row.id||check.title!==after) throw new Error('Readback mismatch');
