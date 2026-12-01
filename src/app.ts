@@ -1,3 +1,4 @@
+import { mountSnapshotIngest } from './rpp/snapshot-ingest.js';
 import {
   createMcpExpressApp,
   getOAuthProtectedResourceMetadataUrl,
@@ -88,6 +89,7 @@ export function buildApp() {
   app.post('/oauth/authorize', authorizePost);
   app.post('/oauth/token', tokenEndpoint);
 
+  mountSnapshotIngest(app);
   const mcpHandler = createMcpHandler(createUnifiedServer);
   const node = toNodeHandler(mcpHandler);
 
