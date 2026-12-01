@@ -65,7 +65,7 @@ export function preview(from:string,to:string,expiresAt:string) {
       const page=await api.item.search({offset}) as {numFound?:number;results?:Array<{item?:Product}>};
       if (!Number.isInteger(page.numFound)||!Array.isArray(page.results)) throw new Error('Invalid search response');
       if(expected===undefined) expected=page.numFound;
-      if(expected!==page.numFound || expected!>2000) throw new Error('Catalog count changed or exceeds limit');
+      if(expected!==page.numFound || expected! > 2000) throw new Error('Catalog count changed or exceeds limit');
       for(const entry of page.results){
         const p=entry.item;
         if(!p?.manageNumber || typeof p.title!=='string'||seen.has(p.manageNumber)) throw new Error('Incomplete or duplicate catalog');
@@ -80,7 +80,7 @@ export function preview(from:string,to:string,expiresAt:string) {
         save(j);await sleep(250);
       }
       save(j);if(seen.size===expected) break;
-      if(page.results.length!==10 || seen.size>expected!) throw new Error('Incomplete catalog');
+      if(page.results.length!==10 || seen.size > expected!) throw new Error('Incomplete catalog');
       await sleep(1000);
     }
     j.previewComplete=true;j.phase='preview';save(j);
@@ -104,9 +104,16 @@ export function execute(id:string,restore=false) {
       try {
         const p=await api.item.get(row.id) as Product;
         if(p.manageNumber!==row.id) throw new Error('Unexpected item');
-        if(p.title===after){row.state=restore?'restored':'done';row.reason=undefined;save(j);continue;}
+        if(p.title===after){
+          if(!restore && row.state==='pending'){row.state='conflict';row.reason='Title already changed outside this job';}
+          else {row.state=restore?'restored':'done';row.reason=undefined;}
+          save(j);continue;
+        }
         if(p.title!==before){row.state='conflict';row.reason='Title changed externally';save(j);continue;}
         if(!restore && (!saleable(p)||!await inStock(p,api))){row.state='excluded';row.reason='No longer saleable';save(j);continue;}
+        if(!restore && Date.parse(j.expiresAt)<=Date.now()) throw new Error('Promotion expired before write');
+        const latest=await api.item.get(row.id) as Product;
+        if(latest.manageNumber!==row.id||latest.title!==before||(!restore&&!saleable(latest))){row.state='conflict';row.reason='Changed during preflight';save(j);continue;}
         // Record intent before PATCH; never blindly retry ambiguous writes.
         row.state='failed';row.reason='Write pending verification';save(j);
         await api.item.patch(row.id,{title:after});
