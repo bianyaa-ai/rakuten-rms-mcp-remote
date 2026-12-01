@@ -1,3 +1,4 @@
+import { registerSnapshotTools } from './rpp/snapshot-tools.js';
 import { createServer as createRmsServer } from 'rakuten-rms-mcp';
 import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
@@ -19,5 +20,6 @@ export function createUnifiedServer() {
   guardDangerousTools(server);
   registerContentsTools(server);
   registerRppTools(server); // local, read-only RPP CSV analysis (no Rakuten calls)
+  registerSnapshotTools(server);
   return server;
 }
