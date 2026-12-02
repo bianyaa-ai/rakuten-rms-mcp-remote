@@ -23,5 +23,5 @@ export function registerAnalyticsTools(server:McpServer):void{
  server.registerTool('analytics_get_price_changes',{description:'価格・商品名差分。',inputSchema:range,annotations:read},async a=>safe(()=>withStore(true,s=>s.priceChanges(a.from,a.to,a.limit))));
  server.registerTool('analytics_get_stock_alerts',{description:'在庫と7/14日実績。',inputSchema:z.object({snapshotDate:date,salesEnd:date,limit:z.number().int().min(1).max(500).default(100)}),annotations:read},async a=>safe(()=>withStore(true,s=>s.alerts(a.snapshotDate,a.salesEnd,a.limit))));
  server.registerTool('analytics_sync_status',{description:'保存成功履歴。',inputSchema:z.object({}),annotations:read},async()=>safe(()=>withStore(true,s=>s.status())));
- server.registerTool('analytics_backup',{description:'分析DBバックアップ。',inputSchema:z.object({confirm:z.literal(true)}),annotations:{...write,openWorldHint:false},async()=>safe(()=>sync(()=>withStore(false,s=>s.backup()))));
+ server.registerTool('analytics_backup',{description:'分析DBバックアップ。',inputSchema:z.object({confirm:z.literal(true)}),annotations:{...write,openWorldHint:false}},async()=>safe(()=>sync(()=>withStore(false,s=>s.backup()))));
 }
