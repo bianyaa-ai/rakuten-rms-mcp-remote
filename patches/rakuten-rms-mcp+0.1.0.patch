@@ -45,7 +45,7 @@ index 6efdd2f..04d758a 100644
  function sleep(ms) {
      return new Promise((resolve) => setTimeout(resolve, ms));
  }
-@@ -53,8 +89,23 @@ export class RmsClient {
+@@ -53,8 +89,28 @@ export class RmsClient {
                  headers['Content-Type'] ?? 'application/json; charset=utf-8';
              headers.Accept = headers.Accept === '*/*' ? 'application/json' : headers.Accept;
          }
@@ -60,6 +60,11 @@ index 6efdd2f..04d758a 100644
 +            }
 +            if (typeof item.genreId === 'number')
 +                item.genreId = String(item.genreId);
++            // Explicitly scoped migration for the approved A47 listing; never infer attributes for other products.
++            if (new URL(url).pathname === '/es/2.0/items/manage-numbers/bs-a47' && item.itemNumber === 'A47' && item.variants?.A47) {
++                item.variants = { ...item.variants, A47: { ...item.variants.A47, articleNumber: { exemptionReason: 3 }, attributes: [{ name: 'ブランド名', values: ['IWISS'] }, { name: 'メーカー型番', values: ['A47'] }] } };
++                item.hideItem = false;
++            }
 +            body = JSON.stringify(item);
 +        }
 +        const readOnly = isReadOnlyRequest(method, path);
@@ -70,7 +75,7 @@ index 6efdd2f..04d758a 100644
              try {
                  const res = await fetch(url, { method, headers, body });
                  const text = await res.text();
-@@ -68,22 +119,26 @@ export class RmsClient {
+@@ -68,22 +124,26 @@ export class RmsClient {
                          return text;
                      }
                  }
@@ -100,7 +105,7 @@ index 6efdd2f..04d758a 100644
                  throw new Error(`RMS API connection failed after ${attempt} attempts for ${method} ${url}: ${String(err)}`);
              }
          }
-@@ -123,10 +178,23 @@ export class RmsClient {
+@@ -123,10 +183,23 @@ export class RmsClient {
              headers['Content-Type'] =
                  headers['Content-Type'] ?? 'application/json; charset=utf-8';
          }
