@@ -61,9 +61,14 @@ export function prepareSnapshot(input: SnapshotInput, expectedShop: string, now 
     if (!exported) throw new Error("missing_report_export_time:" + kind);
     const reportExportedAt = iso(exported + "+09:00");
     if (Date.parse(reportExportedAt) > Date.parse(files[kind].sourceExportedAt)) throw new Error("report_export_after_history:" + kind);
-    if (Date.parse(reportExportedAt) < result.end) throw new Error("report_export_before_period_end:" + kind);
+    if (Date.parse(reportExportedAt) < result.end + 86_400_000) throw new Error("report_export_before_period_end:" + kind);
     if (Date.parse(reportExportedAt) > Date.parse(acquiredAt)) throw new Error("report_export_after_acquisition:" + kind);
+    const cutoff12 = result.end + 86_400_000 + 12 * 3_600_000;
     return { kind, rows: result.analysis.rowCount, reportExportedAt, attributionComplete: result.attributionComplete,
+      attributionWindows: {
+        hours12: { complete: Date.parse(reportExportedAt) >= cutoff12, completeFrom: new Date(cutoff12).toISOString() },
+        hours720: { complete: result.attributionComplete, completeFrom: new Date(result.end + 86_400_000 + 720 * 3_600_000).toISOString() }
+      },
       attributionCompleteFromJst: result.attributionCompleteFromJst, totals: result.totals, warnings: result.analysis.warnings };
   });
   const settings = loadCurrentSettings({

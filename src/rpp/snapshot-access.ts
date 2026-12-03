@@ -61,8 +61,9 @@ export function snapshotMeta(s: PreparedSnapshot, now = new Date()) {
       primary:r.totals.partialMetrics, secondary:r.totals.secondaryWindow?.partialMetrics ?? [],
       missingPrimary:["sales","orders"].filter(k=>r.totals[k as "sales"|"orders"]===null),
       missingSecondary:["sales","orders"].filter(k=>r.totals.secondaryWindow?.[k as "sales"|"orders"]==null)})),
-    attribution:s.reports.map(r=>({kind:r.kind,complete:r.attributionComplete,completeFromJst:r.attributionCompleteFromJst})),
-    settingsIssueCount:s.settings.issues.length };
+    attribution:s.reports.map(r=>({kind:r.kind,complete:r.attributionComplete,completeFromJst:r.attributionCompleteFromJst,windows:r.attributionWindows})),
+    settingsIssueCount:s.settings.issues.length,
+    settingsIssueCodes:[...new Set(s.settings.issues.map(i=>i.code))] };
 }
 export function selectSnapshot(list: PreparedSnapshot[], period?: SnapshotInput["period"]) {
   return period ? list.find(s=>s.payload.period.start===period.start && s.payload.period.end===period.end) : list[0];

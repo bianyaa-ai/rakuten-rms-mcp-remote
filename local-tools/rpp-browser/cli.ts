@@ -44,6 +44,7 @@ import { R_LOGIN_URL, shouldOpenLogin } from "./login.js";
 import { INSPECT_PAGES, inspectPreflight, runFormInspection, type FormInspectAdapter, type InspectPage, type RawForm } from "./inspect.js";
 import { classifyUrl, type PageName } from "./guards.js";
 import { preflight, runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
+import { captureManifest } from "./capture-manifest.js";
 import { ingestManifest } from "./manifest.js";
 import { INSPECT_JS, resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
 import { KINDS, type Kind } from "./verify.js";
@@ -219,6 +220,10 @@ async function main() {
       inventoryOnly: flag("inventory-only"),
       save: saver(out)
     });
+    if (result.ok) {
+      const capture = captureManifest(result, plan.shop, plan.reportPeriod, new Date());
+      if (capture) await writeFile(join(out,"capture-manifest.json"), JSON.stringify(capture,null,2), {encoding:"utf8",mode:0o600,flag:"wx"});
+    }
     await showResult(result, plan.analyze);
   } finally {
     await close();
