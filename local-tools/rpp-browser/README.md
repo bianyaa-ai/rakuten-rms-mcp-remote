@@ -150,3 +150,18 @@ node --import tsx cli.ts --manifest ./manifest.json --out ./rpp-downloads --anal
 
 UTF-8 CSVを保存し、レポート種別ごとにクリック数、広告費、平均CPC、12時間・720時間の売上とROASをJSONで返します。
 720時間以内の売上は後から増えることがあります。商品別とキーワード別の集計は別々に評価します。
+
+### クラウド保存（開発・検証段階）
+
+5種の履歴ダウンロードがすべて成功し、対象期間と履歴日時が確認できた場合、
+同じ出力先に `capture-manifest.json` が生成されます（アップロードは行いません）。
+既存の検証済みUTF-8 CSVを利用するため再取得は不要です。部分取得・履歴一覧だけ・オフラインマニフェストからは自動生成しません。
+
+```powershell
+npx tsx snapshot-upload.ts --dry-run ./rpp-2026-11-30-fresh/capture-manifest.json
+```
+
+本番反映と専用アップロードトークンの設定が完了した場合のみ、同じコマンドの
+`--send` で保存します。トークンは環境変数 `RPP_SNAPSHOT_INGEST_TOKEN` に安全に設定し、
+ファイルやチャットには記載しないでください。RMS広告設定は変更しません。
+送信失敗時には結果を確認するまで自動再送しません。

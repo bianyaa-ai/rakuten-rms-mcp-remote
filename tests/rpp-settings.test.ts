@@ -400,7 +400,7 @@ describe('RPP settings tools over MCP', () => {
       const names = tools.map((t) => t.name);
       expect(names).toContain('rpp_settings_reconcile');
       expect(names).toContain('rpp_change_preview');
-      expect(names.filter((n) => /rpp_.*(set|write|upload|apply)/.test(n) && !['rpp_settings_reconcile', 'rpp_change_preview'].includes(n))).toEqual([]);
+      expect(names.filter((n) => /rpp_.*(set|write|upload|apply)/.test(n) && !['rpp_settings_reconcile', 'rpp_change_preview', 'rpp_get_item_settings', 'rpp_get_keyword_settings'].includes(n))).toEqual([]);
       for (const n of ['rpp_settings_reconcile', 'rpp_change_preview']) {
         const t = tools.find((x) => x.name === n)!;
         expect(t.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
