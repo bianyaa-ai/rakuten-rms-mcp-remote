@@ -1,3 +1,4 @@
+import { registerAnalyticsTools } from './analytics/index.js';
 import { registerSnapshotTools } from './rpp/snapshot-tools.js';
 import { createServer as createRmsServer } from 'rakuten-rms-mcp';
 import { ensureRetryPatchApplied } from './core-patch.js';
@@ -21,5 +22,6 @@ export function createUnifiedServer() {
   registerContentsTools(server);
   registerRppTools(server); // local, read-only RPP CSV analysis (no Rakuten calls)
   registerSnapshotTools(server);
+  registerAnalyticsTools(server);
   return server;
 }
