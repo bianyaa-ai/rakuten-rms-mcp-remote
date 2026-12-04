@@ -1,3 +1,4 @@
+import { requestBudgetWorker } from './budget-bridge.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { chromium, type Page, type Locator } from 'playwright-core';
@@ -12,7 +13,7 @@ export interface BudgetSession {
   close(): Promise<void>;
 }
 export function parseBudget(raw: string): number {
-  const s = raw.normalize('NFKC').trim();
+  const s = raw.normalize('NFKC').trim().replace(/\s*円$/, '');
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(s)) throw new Error('予算金額を特定できません');
   return amount.parse(Number(s.replace(/,/g, '')));
 }
@@ -101,6 +102,7 @@ export function registerBudgetTools(server: McpServer) {
       return result({ ok: false, message: '未有効化・実行中・承認不足・上限超過のため実行しません' });
     busy = true;
     try {
+      if (env.RPP_BUDGET_BRIDGE_TOKEN) return result(await requestBudgetWorker(change ? { expectedBudget: change.expectedBudget, targetBudget: change.targetBudget, ceiling } : undefined));
       const session = await openBudgetSession(env);
       return result(await operateBudget(session, env.RPP_BUDGET_SHOP, change ? { ...change, ceiling } : undefined));
     } catch { return result({ ok: false, message: 'ブラウザ認証または設定を確認してください。予算変更は実行していません。' }); }
