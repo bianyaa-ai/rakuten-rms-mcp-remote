@@ -34,6 +34,7 @@
     "@modelcontextprotocol/node": "^2.0.0",
     "@modelcontextprotocol/server": "^2.0.0",
     "express": "^5.1.0",
+    "playwright-core": "^1.65.2",
     "rakuten-rms-mcp": "github:moneyan9/rakuten-rms-mcp#af5dbfc31cd2aa4cbf9b970b9de80e9501fc360b",
     "zod": "^4.4.3"
   },

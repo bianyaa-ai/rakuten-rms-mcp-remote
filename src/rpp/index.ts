@@ -63,7 +63,7 @@ export function rppCapabilitiesPayload() {
         feature: "campaign budget (read/write)",
         officialPublicApi: unverified,
         inThisCodebase: false,
-        status: "not implemented"
+        status: "separate opt-in browser tools: rms_get_rpp_budget / rms_set_rpp_budget; live verification pending"
       },
       {
         feature: "campaign / item / keyword reports",
