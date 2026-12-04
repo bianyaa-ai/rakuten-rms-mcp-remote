@@ -9,6 +9,18 @@ describe('R-Mail isolated bridge',()=>{
   expect(jobSchema.safeParse({action:'get',id:'../123'}).success).toBe(false);
   expect(jobSchema.safeParse({action:'slots',channel:'pc',reserve:true}).success).toBe(false);
  });
+ it('supports draft readback without permitting mutation',()=>{
+  expect(jobSchema.safeParse({action:'get',id:'26884168',kind:'draft'}).success).toBe(true);
+  expect(jobSchema.safeParse({action:'get',id:'26884168',kind:'reserved'}).success).toBe(false);
+ });
+ it('rejects duplicate or intro block edits',()=>{
+  const base={action:'draft',id:'123',expectedSubject:'old',subject:'【配信禁止・検証用】new',expectedIntro:'old',intro:'【配信禁止】new'};
+  const e={index:1,expected:'old',replacement:'new'};
+  expect(jobSchema.safeParse({...base,edits:[e]}).success).toBe(true);
+  expect(jobSchema.safeParse({...base,edits:[e,e]}).success).toBe(false);
+  expect(jobSchema.safeParse({...base,edits:[{...e,index:0}]}).success).toBe(false);
+  expect(jobSchema.safeParse({...base,subject:'本番'}).success).toBe(false);
+ });
  it('fails closed by default',async()=>expect(await requestRmail({action:'list',kind:'sent'})).toMatchObject({ok:false,status:'blocked'}));
  it('does not admit draft without opt-in',async()=>{
   process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);

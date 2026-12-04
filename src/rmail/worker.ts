@@ -25,6 +25,7 @@ async function editor(page:Page,url:string,id:string){
  await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
  await page.getByPlaceholder('メール件名を入力').waitFor({state:'visible',timeout:15000});
  if(new URL(page.url()).origin!==EDIT||!page.url().endsWith('/load/'+id))throw Error('editor');
+ await page.locator('[contenteditable=true]').first().waitFor({state:'visible',timeout:15000});
  const close=page.getByRole('button',{name:'閉じる',exact:true});
  if(await close.count()===1&&await close.isVisible())await close.click();
  // Never discard or load an unrelated unsaved draft.
@@ -49,12 +50,15 @@ export async function execute(page:Page,job:Job):Promise<Result>{
    const data=await page.locator('tr').evaluateAll(rs=>(rs as HTMLTableRowElement[]).filter(r=>r.cells.length===12&&/\d{7,}/.test(r.cells[0].innerText)).map(r=>Array.from(r.cells,c=>c.innerText.trim())));
    return ok({coverage:'default_period_first_page',asOf:await page.getByText(/最終集計日：/).innerText(),rows:data});
   }
-  const sent=await list(page,'sent');
-  const source=sent.filter(r=>r.id===job.id&&r.cells.includes('送信完了')&&r.cells.includes('レスポンシブ'));
-  if(source.length!==1||!source[0].editUrl)return blocked('最新ページの送信済レスポンシブ原稿のみ対応');
+  const kind=job.action==='get'?(job.kind??'sent'):'sent';
+  const sent=await list(page,kind);
+  const source=sent.filter(r=>r.id===job.id&&(kind==='draft'||r.cells.includes('送信完了'))&&r.cells.includes('レスポンシブ'));
+  if(source.length!==1||!source[0].editUrl)return blocked('指定一覧の最新ページにあるレスポンシブ原稿のみ対応');
+  let priorIds=new Set<string>();
   if(job.action==='draft'){
    if(process.env.RMAIL_ALLOW_DRAFT!=='1'||!job.subject.startsWith('【配信禁止・検証用】')||!job.intro.startsWith('【配信禁止】'))return blocked('検証用下書きのみ許可');
    const drafts=await list(page,'draft');
+   priorIds=new Set(drafts.map(r=>r.id));
    if(drafts.some(r=>r.cells.includes(job.subject)))return blocked('同件名の下書きが存在');
   }
   await editor(page,source[0].editUrl,job.id);
@@ -64,20 +68,24 @@ export async function execute(page:Page,job:Job):Promise<Result>{
   if(before.subject!==job.expectedSubject||before.blocks[0].text!==job.expectedIntro)return blocked('複製元内容不一致');
   // Store marker must be in the actual footer; fixed shop, no cross-shop writes.
   if(!(await page.getByText(/IWISS TOOLs 楽天市場店 メールマガジン/).count()))return blocked('店舗未確認');
+  const edits=job.edits??[];
+  if(edits.some(e=>before.blocks[e.index]?.text!==e.expected))return blocked('本文ブロックの元内容不一致');
+  const expected=before.blocks.map((b,i)=>i===0?job.intro:edits.find(e=>e.index===i)?.replacement??b.text);
   await page.getByPlaceholder('メール件名を入力').fill(job.subject);
   await page.locator('[contenteditable=true]').first().fill(job.intro);
+  for(const e of edits)await page.locator('[contenteditable=true]').nth(e.index).fill(e.replacement);
   const changed=await readEditor(page);
-  if(changed.subject!==job.subject||changed.blocks[0].text!==job.intro||JSON.stringify(before.images)!==JSON.stringify(changed.images)||JSON.stringify(before.links)!==JSON.stringify(changed.links))return blocked('編集内容不一致');
+  if(changed.subject!==job.subject||JSON.stringify(changed.blocks.map(b=>b.text))!==JSON.stringify(expected)||JSON.stringify(before.images)!==JSON.stringify(changed.images)||JSON.stringify(before.links)!==JSON.stringify(changed.links))return blocked('編集内容不一致');
   const save=page.getByRole('button',{name:'送信一覧に保存する',exact:true});
   if(await save.count()!==1||!await save.isEnabled())return blocked('保存不可');
   submitted=true;await save.click();
   await page.getByText('編集内容を保存しました。',{exact:false}).first().waitFor({state:'visible',timeout:15000});
   const drafts=await list(page,'draft');
-  const matches=drafts.filter(r=>r.cells.includes(job.subject)&&r.id!==job.id);
+  const matches=drafts.filter(r=>r.cells.includes(job.subject)&&r.id!==job.id&&!priorIds.has(r.id));
   if(matches.length!==1||!matches[0].editUrl)throw Error('readback');
   await editor(page,matches[0].editUrl,matches[0].id);
   const after=await readEditor(page);
-  if(after.subject!==job.subject||after.blocks[0].text!==job.intro||JSON.stringify(after.images)!==JSON.stringify(before.images)||JSON.stringify(after.links)!==JSON.stringify(before.links))throw Error('readback mismatch');
+  if(after.subject!==job.subject||JSON.stringify(after.blocks.map(b=>b.text))!==JSON.stringify(expected)||JSON.stringify(after.images)!==JSON.stringify(before.images)||JSON.stringify(after.links)!==JSON.stringify(before.links))throw Error('readback mismatch');
   return ok({id:matches[0].id,sourceId:job.id,subject:after.subject,sendProhibited:true});
  }catch{return submitted?{ok:false,status:'verification_required',message:'保存結果不明。再実行せず送信一覧を確認'}:blocked('認証・画面・原稿の確認に失敗。保存未実施');}
 }
