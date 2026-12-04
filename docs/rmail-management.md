@@ -1,0 +1,18 @@
+# R-Mail pilot (IWISS TOOLs)
+Pilot UI validation covered the sent list, responsive editor, reports, link-level analysis, congestion grids and a cloned test draft. No send/reservation implemented.
+
+## Architecture
+Reuse existing MCP OAuth and Windows-PC pattern; independent R-Mail token/queue, default disabled. No cookies/passwords transmitted or persisted. The worker has its own interactive Chrome session, does not run concurrently with other RMS operations, and must be started manually after login. Do not run alongside RPP browser activity. No private endpoints or raw HTTP requests to RMS.
+
+## Pilot tools
+- rmail_list: first page only; sent/draft/reserved.
+- rmail_get: latest sent responsive only; editable HTML fragments, text, images and links (not full source HTML).
+- rmail_report: default date range and first page only, raw columns.
+- rmail_available_slots: 7-day grid; not a reservation.
+- rmail_create_test_draft: separately enabled on both ends; exact source ID/subject/intro, test-only subject and intro, verifies new ID and content. No actual campaign draft or send.
+ 
+## Deployment (not performed)
+Run npm ci, npm run build, npm test. Set RMAIL_ENABLED=1 and a separate random >=32 character bridge token in the development environment. Keep RMAIL_ALLOW_DRAFT=0 initially. On trusted Windows PC set RMAIL_BRIDGE_URL and same token as environment variables, run node dist/rmail/worker.js and login manually. No credentials in logs, repository or chat. Verify read-only tools first. Enable test drafts only after login/shop verification. Never expose worker token publicly. Stop on unknown save result; no automatic retry. Further writes are locked until the bridge is restarted after manual reconciliation.
+ 
+## Remaining
+Live Windows bridge handshake, full pagination and link-level reporting, image/coupon/product updates through R-Cabinet, inventory/price/coupon/expired dates and text-mail variant checks, full PC/mobile rendering, reservation approval and duplicate detection. No production merge/deploy until verified. Current branch is pilot only.

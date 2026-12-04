@@ -1,3 +1,4 @@
+import { registerRmailTools } from './rmail/tools.js';
 import { registerBudgetTools } from './rpp/budget.js';
 import { registerSnapshotTools } from './rpp/snapshot-tools.js';
 import { createServer as createRmsServer } from 'rakuten-rms-mcp';
@@ -23,5 +24,6 @@ export function createUnifiedServer() {
   registerRppTools(server); // local, read-only RPP CSV analysis (no Rakuten calls)
   registerSnapshotTools(server);
   registerBudgetTools(server);
+  registerRmailTools(server);
   return server;
 }
