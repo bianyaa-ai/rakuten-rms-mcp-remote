@@ -15,7 +15,7 @@ function requireAuthConfig(): void {
 
 function startLocal(): void {
   requireAuthConfig();
-  if (!hasCredentials()) {
+  if (process.env.RMAIL_PILOT_ONLY !== '1' && !hasCredentials()) {
     console.error('Set RMS_SERVICE_SECRET and RMS_LICENSE_KEY before starting.');
     process.exit(1);
   }

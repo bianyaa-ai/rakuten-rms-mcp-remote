@@ -7,13 +7,13 @@ let uncertainWrite=false;
 let lastPoll:number|undefined;
 export function rmailStatus(){
  const enabled=process.env.RMAIL_ENABLED==='1'&&(token()?.length??0)>=32;
- return {enabled,workerConnected:enabled&&lastPoll!==undefined&&Date.now()-lastPoll<15000,lastPollAt:enabled&&lastPoll!==undefined?new Date(lastPoll).toISOString():null,busy:!!pending,draftEnabled:enabled&&process.env.RMAIL_ALLOW_DRAFT==='1'&&!uncertainWrite};
+ return {enabled,workerConnected:enabled&&lastPoll!==undefined&&Date.now()-lastPoll<15000,lastPollAt:enabled&&lastPoll!==undefined?new Date(lastPoll).toISOString():null,busy:!!pending,draftEnabled:enabled&&process.env.RMAIL_PILOT_ONLY!=='1'&&process.env.RMAIL_ALLOW_DRAFT==='1'&&!uncertainWrite};
 }
 const token=()=>process.env.RMAIL_BRIDGE_TOKEN;
 export async function requestRmail(job:Job):Promise<Result>{
  if(process.env.RMAIL_ENABLED!=='1'||(token()?.length??0)<32||pending) return blocked('R-Mail未設定または実行中');
  if(!jobSchema.safeParse(job).success) return blocked('入力不正');
- if(job.action==='draft'&&(uncertainWrite||process.env.RMAIL_ALLOW_DRAFT!=='1')) return blocked('下書き保存無効');
+ if(job.action==='draft'&&(uncertainWrite||process.env.RMAIL_PILOT_ONLY==='1'||process.env.RMAIL_ALLOW_DRAFT!=='1')) return blocked('下書き保存無効');
  return new Promise(resolve=>{
    const id=randomUUID();
    const timer=setTimeout(()=>{if(pending?.id===id){const uncertain=pending.claimed&&job.action==='draft';pending=undefined;if(uncertain)uncertainWrite=true;resolve(uncertain?{ok:false,status:'verification_required',message:'保存結果不明。再実行せず送信一覧を確認'}:blocked('Windowsワーカー応答なし'));}},90000);
