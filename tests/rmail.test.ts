@@ -1,7 +1,7 @@
 import {afterEach,describe,it,expect} from 'vitest';
-import express from 'express';
+import {buildApp} from '../src/app.js';
 import {jobSchema} from '../src/rmail/contracts.js';
-import {mountRmailBridge,requestRmail} from '../src/rmail/bridge.js';
+import {requestRmail,rmailStatus} from '../src/rmail/bridge.js';
 describe('R-Mail isolated bridge',()=>{
  afterEach(()=>{delete process.env.RMAIL_ENABLED;delete process.env.RMAIL_BRIDGE_TOKEN;delete process.env.RMAIL_ALLOW_DRAFT;});
  it('rejects reserve, send, extra fields, invalid IDs',()=>{
@@ -12,11 +12,11 @@ describe('R-Mail isolated bridge',()=>{
  it('fails closed by default',async()=>expect(await requestRmail({action:'list',kind:'sent'})).toMatchObject({ok:false,status:'blocked'}));
  it('does not admit draft without opt-in',async()=>{
   process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);
-  expect(await requestRmail({action:'draft',id:'123',expectedSubject:'old',subject:'new',expectedIntro:'old',intro:'new'})).toMatchObject({ok:false});
+  expect(await requestRmail({action:'draft',id:'123',expectedSubject:'old',subject:'【配信禁止・検証用】new',expectedIntro:'old',intro:'【配信禁止】new'})).toMatchObject({ok:false});
  });
  it('authenticates worker, claims once, checks matching ID',async()=>{
   process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);
-  const app=express();app.use(express.json());mountRmailBridge(app);
+  const app=buildApp();
   const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
   try{
    const addr=server.address();if(!addr||typeof addr==='string')throw Error();
@@ -24,7 +24,8 @@ describe('R-Mail isolated bridge',()=>{
    const pending=requestRmail({action:'slots',channel:'pc'});
    expect(await requestRmail({action:'report'})).toMatchObject({ok:false});
    expect((await post('poll',{},'wrong')).status).toBe(401);
-   const claim=await post('poll',{});expect(claim.status).toBe(200);
+   expect(rmailStatus().workerConnected).toBe(false);
+   const claim=await post('poll',{});expect(claim.status).toBe(200);expect(rmailStatus().workerConnected).toBe(true);
    const j=await claim.json() as {id:string;job:unknown};
    expect(j.job).toEqual({action:'slots',channel:'pc'});
    expect((await post('poll',{})).status).toBe(204);

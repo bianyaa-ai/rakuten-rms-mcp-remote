@@ -16,3 +16,7 @@ Run npm ci, npm run build, npm test. Set RMAIL_ENABLED=1 and a separate random >
  
 ## Remaining
 Live Windows bridge handshake, full pagination and link-level reporting, image/coupon/product updates through R-Cabinet, inventory/price/coupon/expired dates and text-mail variant checks, full PC/mobile rendering, reservation approval and duplicate detection. No production merge/deploy until verified. Current branch is pilot only.
+
+## Windows read-only startup
+From the development checkout, install dependencies with npm ci, then npm run build.
+Open local-tools/rmail/Start-RMail-Worker.cmd. Supply the isolated development HTTPS origin (not /mcp) and dedicated bridge token at the prompts. The token is not saved to disk. The launcher always disables draft writes. Sign in manually, open R-Mail, and press Enter. Check rmail_status then rmail_list before other reads. A recent poll confirms transport only, not RMS authorization. Do not reuse the production RPP token.

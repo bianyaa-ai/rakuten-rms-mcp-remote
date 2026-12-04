@@ -1,10 +1,11 @@
 import type {McpServer} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
-import {requestRmail} from './bridge.js';
+import {requestRmail,rmailStatus} from './bridge.js';
 import type {Job} from './contracts.js';
 export function registerRmailTools(server:McpServer){
  const run=async(job:Job)=>{const r=await requestRmail(job);return {...(!r.ok?{isError:true as const}:{}),content:[{type:'text' as const,text:JSON.stringify(r)}]};};
  const read={readOnlyHint:true,openWorldHint:true};
+ server.registerTool('rmail_status',{description:'R-Mail接続状態（ワーカーの最近の応答、楽天ログイン状態は別途確認）',inputSchema:z.strictObject({}),annotations:read},async()=>({content:[{type:'text' as const,text:JSON.stringify(rmailStatus())}]}));
  server.registerTool('rmail_list',{description:'R-Mail一覧（最新ページ、送信済・下書き・予約）取得',inputSchema:z.strictObject({kind:z.enum(['sent','draft','reserved'])}),annotations:read},a=>run({action:'list',...a}));
  server.registerTool('rmail_get',{description:'送信済レスポンシブ原稿の件名・本文・画像・リンク取得',inputSchema:z.strictObject({id:z.string().regex(/^\d{1,12}$/)}),annotations:read},a=>run({action:'get',...a}));
  server.registerTool('rmail_report',{description:'R-Mail標準期間の配信効果測定一覧',inputSchema:z.strictObject({}),annotations:read},()=>run({action:'report'}));

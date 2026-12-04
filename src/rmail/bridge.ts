@@ -4,6 +4,11 @@ import * as z from 'zod/v4';
 import {jobSchema,resultSchema,blocked,type Job,type Result} from './contracts.js';
 let pending:{id:string;job:Job;expiresAt:number;claimed:boolean;resolve:(r:Result)=>void}|undefined;
 let uncertainWrite=false;
+let lastPoll:number|undefined;
+export function rmailStatus(){
+ const enabled=process.env.RMAIL_ENABLED==='1'&&(token()?.length??0)>=32;
+ return {enabled,workerConnected:enabled&&lastPoll!==undefined&&Date.now()-lastPoll<15000,lastPollAt:enabled&&lastPoll!==undefined?new Date(lastPoll).toISOString():null,busy:!!pending,draftEnabled:enabled&&process.env.RMAIL_ALLOW_DRAFT==='1'&&!uncertainWrite};
+}
 const token=()=>process.env.RMAIL_BRIDGE_TOKEN;
 export async function requestRmail(job:Job):Promise<Result>{
  if(process.env.RMAIL_ENABLED!=='1'||(token()?.length??0)<32||pending) return blocked('R-Mail未設定または実行中');
@@ -23,6 +28,7 @@ function authorized(req:Request){
 export function mountRmailBridge(app:Express){
  app.post('/rmail/worker/poll',(req,res)=>{
   if(!authorized(req)){res.sendStatus(401);return;}
+  lastPoll=Date.now();
   if(!pending||pending.claimed){res.sendStatus(204);return;}
   pending.claimed=true;res.json({id:pending.id,job:pending.job,expiresAt:pending.expiresAt});
  });
