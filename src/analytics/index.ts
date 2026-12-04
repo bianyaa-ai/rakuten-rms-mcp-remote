@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { createApis } from 'rakuten-rms-mcp';
-import {collectDay,collectSnapshot,day} from './adapter.js';
+import {collectDay,collectSnapshot,day,mapRmsShopCoupons} from './adapter.js';
 import type {Store} from './store.js';
 import {existsSync,realpathSync} from 'node:fs';
 import {resolve,dirname,relative,isAbsolute} from 'node:path';
@@ -18,7 +18,7 @@ export function registerAnalyticsTools(server:McpServer):void{
  if(process.env.RMS_ANALYTICS_ENABLE!=='true')return;
  const date=z.string().regex(/^\d{4}-\d{2}-\d{2}$/),range=z.object({from:date,to:date,limit:z.number().int().min(1).max(500).default(100)});
  server.registerTool('analytics_health',{description:'分析DB状態。楽天変更なし。',inputSchema:z.object({}),annotations:read},async()=>safe(()=>existsSync('/data/analytics/rakuten.sqlite')?withStore(true,s=>({initialized:true,...s.health()})):{initialized:false,node:process.version}));
- server.registerTool('analytics_sync_daily',{description:'楽天読み取り・分析DB保存。明示確認必須。',inputSchema:z.object({date,confirm:z.literal(true)}),annotations:write},async a=>safe(()=>sync(async()=>{if(a.confirm!==true)throw Error('CONFIRM_REQUIRED');day(a.date);const x=await collectDay(createApis().client,a.date);return withStore(false,s=>s.saveSales(x))})));
+ server.registerTool('analytics_sync_daily',{description:'楽天読み取り・分析DB保存。明示確認必須。',inputSchema:z.object({date,confirm:z.literal(true)}),annotations:write},async a=>safe(()=>sync(async()=>{if(a.confirm!==true)throw Error('CONFIRM_REQUIRED');day(a.date);const x=await collectDay(createApis().client,a.date,mapRmsShopCoupons);return withStore(false,s=>s.saveSales(x))})));
  server.registerTool('analytics_sync_snapshot',{description:'現在の商品・在庫・価格を読み取り分析DB保存。',inputSchema:z.object({confirm:z.literal(true)}),annotations:write},async a=>safe(()=>sync(async()=>{if(a.confirm!==true)throw Error('CONFIRM_REQUIRED');const x=await collectSnapshot(createApis().client);return withStore(false,s=>s.saveSnapshot(x))})));
  server.registerTool('analytics_get_daily_sales',{description:'日次売上・欠損日。',inputSchema:range,annotations:read},async a=>safe(()=>withStore(true,s=>s.sales(a.from,a.to))));
  server.registerTool('analytics_get_sku_sales',{description:'SKU別集計。',inputSchema:range,annotations:read},async a=>safe(()=>withStore(true,s=>s.skuSales(a.from,a.to,a.limit))));
