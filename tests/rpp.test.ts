@@ -4,6 +4,7 @@ import { buildApp } from '../src/app.js';
 import { resetOAuthStoreForTests } from '../src/oauth.js';
 import { analyzeRppCsv } from '../src/rpp/analyze.js';
 import { parseCsv, parseNumber } from '../src/rpp/csv.js';
+import { SNAPSHOT_TOOL_NAMES } from '../src/rpp/snapshot-tools.js';
 import { RPP_PLANNED_WRITE_TOOLS, RPP_TOOL_NAMES } from '../src/rpp/index.js';
 
 const KEY = 'static-key-rpp';
@@ -156,7 +157,7 @@ describe('RPP tools on /mcp', () => {
       expect(new Set(names).size).toBe(names.length);
       expect(names).toContain('rms_health');
       expect(names).toContain('contents_health');
-      for (const n of RPP_TOOL_NAMES) {
+      for (const n of [...RPP_TOOL_NAMES, ...SNAPSHOT_TOOL_NAMES]) {
         expect(names).toContain(n);
         expect(tools.find((t) => t.name === n)!.annotations).toMatchObject({
           readOnlyHint: true,
@@ -164,8 +165,20 @@ describe('RPP tools on /mcp', () => {
         });
       }
       for (const n of RPP_PLANNED_WRITE_TOOLS) expect(names).not.toContain(n);
-      expect(names.filter((n) => n.startsWith('rpp_')).sort()).toEqual([...RPP_TOOL_NAMES].sort());
+      expect(names.filter((n) => n.startsWith('rpp_')).sort()).toEqual([...RPP_TOOL_NAMES, ...SNAPSHOT_TOOL_NAMES].sort());
     });
+  });
+
+  it('snapshot MCP reports disabled without contacting Rakuten', async () => {
+    vi.stubEnv('RPP_SNAPSHOT_ENABLED', '0');
+    try {
+      await withServer(async (rpc) => {
+        const spy = guardFetch();
+        const res = await rpc('tools/call', { name: 'rpp_data_status', arguments: {} });
+        expect(JSON.parse(res.content![0].text)).toEqual({ ok:false, reason:'disabled' });
+        expect(spy).not.toHaveBeenCalled();
+      });
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('runs period comparison through authenticated MCP', async () => {

@@ -1,0 +1,30 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod/v4";
+import { snapshotConfig,dataStatus,querySnapshot,querySettings } from "./snapshot-access.js";
+const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:false};
+const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const period=z.object({start:day,end:day});
+const page={offset:z.number().int().min(0).max(20000).default(0),limit:z.number().int().min(1).max(100).default(50)};
+async function respond(fn:(config:NonNullable<ReturnType<typeof snapshotConfig>>)=>Promise<unknown>){
+  const config=snapshotConfig();
+  let result:unknown;
+  try {result=config?await fn(config):{ok:false,reason:"disabled"};}
+  catch {result={ok:false,reason:"snapshot_unavailable"};}
+  return {content:[{type:"text" as const,text:JSON.stringify(result)}]};
+}
+export const SNAPSHOT_TOOL_NAMES=["rpp_data_status","rpp_get_summary","rpp_get_item_performance",
+  "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions"] as const;
+export function registerSnapshotTools(server:McpServer){
+  server.registerTool("rpp_data_status",{description:"保存済みRPPの取得日時・対象期間・鮮度・欠損。楽天から再取得しない。",inputSchema:z.object({}),annotations},
+    async()=>respond(c=>dataStatus(c)));
+  server.registerTool("rpp_get_summary",{description:"保存済みの完全一致期間の広告実績。12hと720hを区別。商品別とキーワード別を合算しない。未取得はnull。",inputSchema:z.object({period}),annotations},
+    async a=>respond(c=>querySnapshot(c,{period:a.period,view:"summary"})));
+  for(const [name,view] of [["rpp_get_item_performance","item_report"],["rpp_get_keyword_performance","keyword_report"]] as const){
+    server.registerTool(name,{description:"保存済みの完全一致期間の広告実績を分割取得。未取得期間の推計はしない。読み取り専用。",inputSchema:z.object({period,...page}),annotations},
+      async a=>respond(c=>querySnapshot(c,{...a,view})));
+  }
+  for(const [name,view] of [["rpp_get_item_settings","items"],["rpp_get_keyword_settings","keywords"],["rpp_get_exclusions","exclusions"]] as const){
+    server.registerTool(name,{description:"最後に取得した設定スナップショットを分割参照。現在の楽天設定とは限らない。読み取り専用。",inputSchema:z.object(page),annotations},
+      async a=>respond(c=>querySettings(c,view,a.offset,a.limit)));
+  }
+}
