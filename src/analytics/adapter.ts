@@ -25,6 +25,23 @@ async function search(c:ReadClient,d:string,activeOnly:boolean){let ids=new Set<
 function deleted(x:unknown){if(x===undefined||x===null||x===0||x===false||x==='0')return false;if(x===1||x===true||x==='1')return true;throw Error('UNKNOWN_DELETE_FLAG')}
 function jstDate(x:unknown){const t=str(x);if(!/(?:Z|[+-]\d{2}:?\d{2})$/.test(t))throw Error('DATE_ZONE_MISSING');const ms=Date.parse(t);if(!Number.isFinite(ms))throw Error('INVALID_ORDER_DATE');return new Date(ms+9*3600000).toISOString().slice(0,10)}
 export type CouponMapper=(order:Obj)=>Array<{id:string;code:string;amount:number}>;
+// Verified against RMS getOrder v7: capital 1=shop, 3=service.
+export const mapRmsShopCoupons:CouponMapper=(order)=>{
+ const raw=order.CouponModelList;
+ const rows=raw==null?[]:arr(raw);
+ let shop=0,other=0;
+ const result:Array<{id:string;code:string;amount:number}>=[];
+ const seen=new Set<string>();
+ for(const entry of rows){const c=obj(entry),capital=int(c.couponCapitalCode),code=str(c.couponCode),amount=int(c.couponTotalPrice);
+ const id=key(code,String(int(c.itemDetailId)));
+ if(seen.has(id))throw Error('AMBIGUOUS_COUPON');seen.add(id);
+ if(capital===1){shop=int(shop+amount);result.push({id,code,amount});}
+ else if(capital===3)other=int(other+amount);
+ else throw Error('UNKNOWN_COUPON_CAPITAL');
+ }
+ if(shop!==int(order.couponShopPrice)||other!==int(order.couponOtherPrice)||int(shop+other)!==int(order.couponAllTotalPrice))throw Error('COUPON_MISMATCH');
+ return result;
+};
 export async function collectDay(c:ReadClient,d:string,mapCoupon?:CouponMapper):Promise<DaySales>{day(d);if(d>=today())throw Error('DAY_NOT_CLOSED');const ids=await search(c,d,false);const expectedActive=await search(c,d,true);const found=new Map<string,Obj>();
  for(const batch of chunks([...ids],100)){const r=obj(await c.post('/es/2.0/order/getOrder/',{body:{orderNumberList:batch,version:'7'}}));for(const raw of arr(r.OrderModelList)){const o=obj(raw),id=str(o.orderNumber);if(!batch.includes(id))throw Error('UNEXPECTED_ORDER');if(found.has(id)&&JSON.stringify(found.get(id))!==JSON.stringify(o))throw Error('CONFLICTING_ORDER');found.set(id,o)}}
  if(found.size!==ids.size)throw Error('MISSING_ORDER');let orders=0,total=0,shopCoupon=0,excluded=0,couponComplete=true;const skus=new Map<string,SkuSale>(), coupons=new Map<string,CouponSale>();const actualActive=new Set<string>();
