@@ -1,7 +1,7 @@
 import {afterEach,describe,it,expect} from 'vitest';
 import {buildApp} from '../src/app.js';
 import {jobSchema} from '../src/rmail/contracts.js';
-import {requestRmail,rmailStatus} from '../src/rmail/bridge.js';
+import {requestRmail,rmailStatus,issuePairingCode} from '../src/rmail/bridge.js';
 describe('R-Mail isolated bridge',()=>{
  afterEach(()=>{delete process.env.RMAIL_ENABLED;delete process.env.RMAIL_BRIDGE_TOKEN;delete process.env.RMAIL_ALLOW_DRAFT;});
  it('rejects reserve, send, extra fields, invalid IDs',()=>{
@@ -34,4 +34,20 @@ describe('R-Mail isolated bridge',()=>{
    expect(await pending).toMatchObject({ok:true,status:'ok'});
   }finally{server.close();}
  });
+ it('pairs once and rotates worker authentication',async()=>{
+  process.env.RMAIL_ENABLED='1';process.env.RMAIL_PILOT_ONLY='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);
+  const server=buildApp().listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
+  try{
+   const addr=server.address();if(!addr||typeof addr==='string')throw Error();
+   const post=(path:string,body:unknown,t='')=>fetch('http://127.0.0.1:'+addr.port+'/rmail/worker/'+path,{method:'POST',headers:{authorization:'Bearer '+t,'content-type':'application/json'},body:JSON.stringify(body)});
+   const issued=issuePairingCode();expect(issued.ok).toBe(true);
+   expect((await post('pair',{code:'wrong'})).status).toBe(401);
+   const paired=await post('pair',{code:issued.code});expect(paired.status).toBe(200);
+   const data=await paired.json() as {token:string};
+   expect((await post('pair',{code:issued.code})).status).toBe(403);
+   expect((await post('poll',{},'a'.repeat(40))).status).toBe(401);
+   expect((await post('poll',{},data.token)).status).toBe(204);
+  }finally{delete process.env.RMAIL_PILOT_ONLY;server.close();}
+ });
+
 });

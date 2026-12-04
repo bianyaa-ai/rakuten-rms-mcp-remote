@@ -82,7 +82,15 @@ export async function execute(page:Page,job:Job):Promise<Result>{
  }catch{return submitted?{ok:false,status:'verification_required',message:'保存結果不明。再実行せず送信一覧を確認'}:blocked('認証・画面・原稿の確認に失敗。保存未実施');}
 }
 async function main(){
- const base=process.env.RMAIL_BRIDGE_URL,token=process.env.RMAIL_BRIDGE_TOKEN;
+ const base=process.env.RMAIL_BRIDGE_URL;
+ let token=process.env.RMAIL_BRIDGE_TOKEN;
+ if(!token&&base==='https://rmail-readonly-development.up.railway.app'){
+  const rl=createInterface({input:process.stdin,output:process.stdout});
+  const code=(await rl.question('一回限りの接続コード: ')).trim();rl.close();
+  const response=await fetch(base+'/rmail/worker/pair',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code}),redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('接続コードが無効または期限切れです');
+  const data=await response.json() as {token?:string};token=data.token;
+ }
  if(!base||!base.startsWith('https://')||!token||token.length<32)throw Error('R-Mail worker configuration missing');
  const browser=await chromium.launch({channel:'chrome',headless:false});
  try{

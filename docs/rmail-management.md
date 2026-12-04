@@ -20,3 +20,6 @@ Live Windows bridge handshake, full pagination and link-level reporting, image/c
 ## Windows read-only startup
 From the development checkout, install dependencies with npm ci, then npm run build.
 Open local-tools/rmail/Start-RMail-Worker.cmd. Supply the isolated development HTTPS origin (not /mcp) and dedicated bridge token at the prompts. The token is not saved to disk. The launcher always disables draft writes. Sign in manually, open R-Mail, and press Enter. Check rmail_status then rmail_list before other reads. A recent poll confirms transport only, not RMS authorization. Do not reuse the production RPP token.
+
+## One-time pairing (read-only pilot)
+An authenticated MCP caller can invoke rmail_issue_pairing_code to create a 128-bit random code valid for ten minutes. Run the updated worker with RMAIL_BRIDGE_URL set to the pilot HTTPS origin and RMAIL_BRIDGE_TOKEN unset. Enter the code when prompted; the worker exchanges it for a random in-memory session token. Codes are consumed atomically; issuing a new code replaces unused codes. Pairing rotates the active worker token; restarting either process requires a new pairing. No write tools are enabled in pilot mode. Never enter company credentials into the pairing prompt.
