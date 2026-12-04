@@ -20,4 +20,5 @@ describe('RPP budget', () => {
   it('does not retry ambiguous submission', async () => { const s = session(); s.submit.mockRejectedValueOnce(new Error('timeout')); expect(await operateBudget(s, shop, change)).toMatchObject({ ok: false, status: 'verification_required' }); expect(s.submit).toHaveBeenCalledOnce(); });
   it.each(['', '60万円', '1,00', '-1', '0', '1.5'])('rejects invalid amount %s', raw => expect(() => parseBudget(raw)).toThrow());
   it('parses formatted yen', () => expect(parseBudget('６００，０００')).toBe(600000));
+  it('parses live yen suffix', () => expect(parseBudget('60,000 円')).toBe(60000));
 });

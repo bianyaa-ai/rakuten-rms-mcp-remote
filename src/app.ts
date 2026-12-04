@@ -1,3 +1,4 @@
+import { mountBudgetBridge } from './rpp/budget-bridge.js';
 import { mountSnapshotIngest } from './rpp/snapshot-ingest.js';
 import {
   createMcpExpressApp,
@@ -90,6 +91,7 @@ export function buildApp() {
   app.post('/oauth/token', tokenEndpoint);
 
   mountSnapshotIngest(app);
+  mountBudgetBridge(app);
   const mcpHandler = createMcpHandler(createUnifiedServer);
   const node = toNodeHandler(mcpHandler);
 
