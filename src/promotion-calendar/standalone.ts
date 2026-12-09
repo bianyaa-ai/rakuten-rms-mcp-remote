@@ -1,0 +1,13 @@
+import express from "express";
+import { resolve } from "node:path";
+import { CalendarStore } from "./store.js";
+import { calendarApi } from "./api.js";
+const token=process.env.PROMOTION_CALENDAR_TOKEN;
+const path=process.env.PROMOTION_CALENDAR_STORE;
+if(!token||!path)throw new Error("Set PROMOTION_CALENDAR_TOKEN and PROMOTION_CALENDAR_STORE");
+const app=express();
+app.disable("x-powered-by");
+app.use((_req,res,next)=>{res.set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'");res.set("X-Content-Type-Options","nosniff");res.set("Cache-Control","no-store");next()});
+app.use("/api",calendarApi(new CalendarStore(resolve(path)),token));
+app.use(express.static(resolve("promotion-calendar-ui"),{index:"index.html",dotfiles:"deny"}));
+app.listen(8787,"127.0.0.1",()=>console.log("Calendar: http://127.0.0.1:8787"));
