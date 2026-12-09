@@ -267,10 +267,49 @@ export const shopNoticeSchema = z.object({
 }).strict();
 
 // ----------------------------------------
+// Common widgets: conservative MCP input subset based on layout GET.
+// Rakuten creation acceptance must be verified separately.
+// ----------------------------------------
+const inShopRankingSchema = z.object({
+  type: z.literal("IN_SHOP_RANKING"),
+  displayFormat: z.literal("LANDSCAPE")
+}).strict();
+
+const filteredItemListSchema = z.object({
+  type: z.literal("FILTERED_ITEM_LIST"),
+  displayFormat: z.literal("LANDSCAPE"),
+  body: z.array(z.object({
+    productAmount: z.union([z.literal(6), z.literal(12)]),
+    orderRule: z.literal("NEW"),
+    filter: z.literal("IN_STOCK"),
+    searchConditions: z.array(z.object({
+      searchType: z.literal("IN_SHOP_CATEGORY"),
+      categoryId: z.string().regex(/^[1-9][0-9]*$/).max(20)
+    }).strict()).length(1)
+  }).strict()).length(1)
+}).strict();
+
+const itemReviewSchema = z.object({
+  type: z.literal("ITEM_REVIEW"),
+  body: z.array(z.object({
+    reviewAmount: z.literal(5)
+  }).strict()).length(1)
+}).strict();
+
+const largeCommonBannersSchema = z.object({
+  type: z.literal("LARGE_COMMON_BANNERS"),
+  displayFormat: z.literal("LANDSCAPE"),
+  pcDisplaySettings: z.object({
+    size: z.literal(50),
+    alignment: z.literal("LEFT")
+  }).strict()
+}).strict();
+
+// ----------------------------------------
 // Supported widget types
 // ----------------------------------------
 
-const widgetSchema = z.discriminatedUnion(
+export const widgetSchema = z.discriminatedUnion(
   "type",
   [
     titleSchema,
@@ -280,7 +319,11 @@ const widgetSchema = z.discriminatedUnion(
     itemListSchema,
     hyperlinkSchema,
     videoSchema,
-    shopNoticeSchema
+    shopNoticeSchema,
+    inShopRankingSchema,
+    filteredItemListSchema,
+    itemReviewSchema,
+    largeCommonBannersSchema
   ]
 );
 
@@ -310,7 +353,7 @@ function validateWidget(input: Widget): Widget {
 // Local-only validation (no network)
 // ----------------------------------------
 
-function validateWidgetLocally(input: Widget) {
+export function validateWidgetLocally(input: Widget) {
   const widget = validateWidget(input);
 
   return {
@@ -485,7 +528,8 @@ export function registerWidgetTools(
         "楽天側の検証結果ではなく、楽天側で受理される保証もない。" +
         "実際の登録はcontents_widget_createで行う。" +
         "TITLE、TEXT、LARGE_IMAGE、SMALL_IMAGE、" +
-        "ITEM_LIST、HYPERLINK、VIDEO、SHOP_NOTICE（TEXT形式、暫定上限3件）に対応。",
+        "ITEM_LIST、HYPERLINK、VIDEO、SHOP_NOTICE（TEXT形式、暫定上限3件）、" +
+        "IN_SHOP_RANKING、FILTERED_ITEM_LIST、ITEM_REVIEW、LARGE_COMMON_BANNERS（標準設定の限定対応）に対応。",
 
       inputSchema: z.object({
         widget: widgetSchema

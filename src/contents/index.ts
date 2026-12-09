@@ -6,7 +6,7 @@ import { registerWidgetTools } from "./widgets.js";
 import { registerContentsWriteTools } from "./contents-write.js";
 import { registerContentsUpdateTools } from "./contents-update.js";
 
-export const CONTENTS_SERVICE_VERSION = "1.1.0";
+export const CONTENTS_SERVICE_VERSION = "1.2.0";
 
 export const AI_CONTENTS_FOLDER_ID = 14313603;
 
