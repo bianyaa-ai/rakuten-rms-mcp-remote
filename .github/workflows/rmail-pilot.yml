@@ -1,6 +1,8 @@
 name: R-Mail pilot CI
 on:
   push:
+    branches: [feature/rmail-management, feature/rmail-draft-readiness]
+  pull_request:
     branches: [feature/rmail-management]
   workflow_dispatch:
 permissions:
