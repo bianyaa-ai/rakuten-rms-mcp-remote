@@ -2,13 +2,13 @@ import * as z from 'zod/v4';
 
 const id=z.string().regex(/^\d{1,12}$/);
 const url=z.string().url().refine(v=>{
- const u=new URL(v);
+ try{const u=new URL(v);
  return u.protocol==='https:'&&!u.username&&!u.password&&u.port===''&&
- ['item.rakuten.co.jp','www.rakuten.co.jp','coupon.rakuten.co.jp','search.rakuten.co.jp','link.rakuten.co.jp'].includes(u.hostname);
+ ['item.rakuten.co.jp','www.rakuten.co.jp','coupon.rakuten.co.jp','search.rakuten.co.jp','link.rakuten.co.jp'].includes(u.hostname);}catch{return false;}
 },'楽天HTTPSリンクのみ');
 const image=z.string().url().refine(v=>{
- const u=new URL(v);
- return u.origin==='https://image.rakuten.co.jp'&&!u.username&&!u.password&&u.pathname.startsWith('/iwiss/');
+ try{const u=new URL(v);
+ return u.origin==='https://image.rakuten.co.jp'&&!u.username&&!u.password&&u.pathname.startsWith('/iwiss/');}catch{return false;}
 },'IWISS R-Cabinet画像のみ');
 const block=z.strictObject({text:z.string().max(20000),html:z.string().max(100000)});
 const asset=z.strictObject({src:image,href:url.optional()});
