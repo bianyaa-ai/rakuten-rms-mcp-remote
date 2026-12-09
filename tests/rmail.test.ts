@@ -26,6 +26,11 @@ describe('R-Mail isolated bridge',()=>{
   process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);
   expect(await requestRmail({action:'draft',id:'123',expectedSubject:'old',subject:'【配信禁止・検証用】new',expectedIntro:'old',intro:'【配信禁止】new'})).toMatchObject({ok:false});
  });
+ it('blocks a test save without a recent worker heartbeat even when writes are enabled',async()=>{
+  process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);process.env.RMAIL_ALLOW_DRAFT='1';
+  expect(rmailStatus().draftEnabled).toBe(false);
+  expect(await requestRmail({action:'draft',id:'123',expectedSubject:'old',subject:'【配信禁止・検証用】new',expectedIntro:'old',intro:'【配信禁止】new'})).toMatchObject({ok:false,status:'blocked'});
+ });
  it('authenticates worker, claims once, checks matching ID',async()=>{
   process.env.RMAIL_ENABLED='1';process.env.RMAIL_BRIDGE_TOKEN='a'.repeat(40);
   const app=buildApp();
