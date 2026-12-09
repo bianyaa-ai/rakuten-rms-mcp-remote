@@ -1,3 +1,4 @@
+import {draftPlanSchema,checkDraftPlan} from './draft-plan.js';
 import {validationSchema,validateNewsletter} from './validate.js';
 import type {McpServer} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -11,6 +12,14 @@ export function registerRmailTools(server:McpServer){
  server.registerTool('rmail_get',{description:'送信済または下書きレスポンシブ原稿の件名・本文・画像・リンク取得',inputSchema:z.strictObject({id:z.string().regex(/^\d{1,12}$/),kind:z.enum(['sent','draft']).optional()}),annotations:read},a=>run({action:'get',...a}));
  server.registerTool('rmail_report',{description:'R-Mail標準期間の配信効果測定一覧',inputSchema:z.strictObject({}),annotations:read},()=>run({action:'report'}));
  server.registerTool('rmail_available_slots',{description:'PCまたはモバイル配信混雑状況（予約しない）',inputSchema:z.strictObject({channel:z.enum(['pc','mobile'])}),annotations:read},a=>run({action:'slots',...a}));
+ server.registerTool('rmail_preflight_draft',{description:'新規原稿計画と既存レスポンシブ原稿・送信一覧最新ページを読み取り比較。画像、HTML、テキストメールの入稿や保存は行わない。未対応事項を返す。',inputSchema:draftPlanSchema,annotations:read},async a=>{
+  const template=await requestRmail({action:'get',id:a.sourceId,kind:'sent'});
+  if(!template.ok)return {isError:true as const,content:[{type:'text' as const,text:JSON.stringify(template)}]};
+  const drafts=await requestRmail({action:'list',kind:'draft'});
+  if(!drafts.ok)return {isError:true as const,content:[{type:'text' as const,text:JSON.stringify(drafts)}]};
+  const result=checkDraftPlan(a,template.data,drafts.data);
+  return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
+ });
  if(process.env.RMAIL_PILOT_ONLY==='1'){
   server.registerTool('rmail_issue_pairing_code',{description:'読み取り専用Windowsワーカーの一回限りの接続コードを発行（10分有効）。ユーザーの接続設定時のみ使用。',inputSchema:z.strictObject({}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},async()=>({content:[{type:'text' as const,text:JSON.stringify(issuePairingCode())}]}));
   return;
