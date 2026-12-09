@@ -1,3 +1,4 @@
+param([switch]$HtmlDraft)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '../..'
 Push-Location $root
@@ -13,9 +14,10 @@ try {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
     $env:RMAIL_BRIDGE_URL = $parsed.GetLeftPart([UriPartial]::Authority)
     $env:RMAIL_ALLOW_DRAFT = '0'
+    $env:RMAIL_ALLOW_HTML_DRAFT = if ($HtmlDraft) { '1' } else { '0' }
     node dist/rmail/worker.js
     if ($LASTEXITCODE -ne 0) { throw 'Worker stopped. Check login and connection.' }
 } finally {
-    Remove-Item Env:RMAIL_BRIDGE_TOKEN,Env:RMAIL_BRIDGE_URL,Env:RMAIL_ALLOW_DRAFT -ErrorAction SilentlyContinue
+    Remove-Item Env:RMAIL_BRIDGE_TOKEN,Env:RMAIL_BRIDGE_URL,Env:RMAIL_ALLOW_DRAFT,Env:RMAIL_ALLOW_HTML_DRAFT -ErrorAction SilentlyContinue
     Pop-Location
 }
