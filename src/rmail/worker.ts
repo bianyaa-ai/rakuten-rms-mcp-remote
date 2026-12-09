@@ -1,6 +1,7 @@
 import {pathToFileURL} from 'node:url';
 import {chromium,type Page} from 'playwright-core';
 import {createInterface} from 'node:readline/promises';
+import {makeHtmlDraftUi,saveHtmlDraft} from './html-draft.js';
 import {jobSchema,blocked,type Job,type Result} from './contracts.js';
 const ROOT='https://rmail.rms.rakuten.co.jp/';
 const EDIT='https://r-mail.rms.rakuten.co.jp';
@@ -38,6 +39,10 @@ async function readEditor(page:Page){
 export async function execute(page:Page,job:Job,expiresAt=Date.now()+90000):Promise<Result>{
  let submitted=false;
  try{
+  if(job.action==='html_draft'){
+   if(process.env.RMAIL_ALLOW_HTML_DRAFT!=='1'||process.env.RMAIL_CONFIRMED_SHOP!=='iwiss')return blocked('HTML下書き保存はローカルで明示的に許可し、IWISS店舗にログインしてください');
+   return await saveHtmlDraft(makeHtmlDraftUi(page,()=>list(page,'draft')),job,expiresAt);
+  }
   if(job.action==='list')return ok({coverage:'first_page',rows:await list(page,job.kind)});
   if(job.action==='slots'){
    await navigate(page,'?menu=transmit&act=reserve_view'+(job.channel==='mobile'?'&mail_type=mobile':''));
@@ -108,7 +113,13 @@ async function main(){
   const ctx=await browser.newContext();const page=await ctx.newPage();
   await page.goto('https://glogin.rms.rakuten.co.jp/');
   const rl=createInterface({input:process.stdin,output:process.stdout});
-  await rl.question('IWISS TOOLsのRMSにログインし、R-Mailを開いてEnter（他のRMS作業を停止）: ');rl.close();
+  delete process.env.RMAIL_CONFIRMED_SHOP;
+  if(process.env.RMAIL_ALLOW_HTML_DRAFT==='1'){
+   const shop=await rl.question('IWISS TOOLsのRMSにログインしR-Mailを開き、店舗と新規下書き保存のみを確認したら iwiss と入力: ');
+   if(shop.trim()!=='iwiss'){rl.close();throw Error('Shop not confirmed');}
+   process.env.RMAIL_CONFIRMED_SHOP='iwiss';
+  }else await rl.question('IWISS TOOLsのRMSにログインし、R-Mailを開いてEnter（他のRMS作業を停止）: ');
+  rl.close();
   const active=ctx.pages().filter(p=>p.url().startsWith(ROOT));if(active.length!==1)throw Error('R-Mail page not unique');
   const current=active[0];
   const post=(path:string,body:unknown)=>fetch(base.replace(/\/$/,'')+'/rmail/worker/'+path,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
