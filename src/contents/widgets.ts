@@ -251,6 +251,22 @@ const hyperlinkSchema = z.object({
 }).strict();
 
 // ----------------------------------------
+// SHOP_NOTICE (text-only; observed in RMS layout GET)
+// ----------------------------------------
+
+// Conservative MCP limits, not verified Rakuten API maxima.
+export const shopNoticeSchema = z.object({
+  type: z.literal("SHOP_NOTICE"),
+  body: z.array(z.object({
+    caption: shortText(50).refine(v => v.trim().length > 0 && !/[\u0000-\u001F\u007F]/.test(v)),
+    format: z.literal("TEXT"),
+    text: z.string().min(1).max(1000)
+      .regex(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/)
+      .refine(v => v.trim().length > 0)
+  }).strict()).min(1).max(3)
+}).strict();
+
+// ----------------------------------------
 // Supported widget types
 // ----------------------------------------
 
@@ -263,7 +279,8 @@ const widgetSchema = z.discriminatedUnion(
     largeImageSchema,
     itemListSchema,
     hyperlinkSchema,
-    videoSchema
+    videoSchema,
+    shopNoticeSchema
   ]
 );
 
@@ -468,7 +485,7 @@ export function registerWidgetTools(
         "楽天側の検証結果ではなく、楽天側で受理される保証もない。" +
         "実際の登録はcontents_widget_createで行う。" +
         "TITLE、TEXT、LARGE_IMAGE、SMALL_IMAGE、" +
-        "ITEM_LIST、HYPERLINK、VIDEOに対応。",
+        "ITEM_LIST、HYPERLINK、VIDEO、SHOP_NOTICE（TEXT形式、暫定上限3件）に対応。",
 
       inputSchema: z.object({
         widget: widgetSchema

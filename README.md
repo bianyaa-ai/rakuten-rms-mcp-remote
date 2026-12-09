@@ -73,6 +73,16 @@ npm start
 | `contents_create` | **書き込み** |
 | `contents_update` | **書き込み** |
 
+### お知らせ（SHOP_NOTICE）
+
+`contents_widget_validate` / `contents_widget_create` はテキスト形式のお知らせに対応します。
+
+```json
+{"widget":{"type":"SHOP_NOTICE","body":[{"caption":"Q1. 対応サイズは？","format":"TEXT","text":"A. 工具の適合表を確認してください。"}]}}
+```
+
+RMSのレイアウト取得結果で確認した形式です。暫定的なMCP独自の上限は1〜3件、caption 50文字、text 1000文字（楽天公式の最大値ではありません）。HTML等の形式には対応しません。ページ内のお知らせは1パーツにまとめてください。実登録には別途 `confirmCreate: true` と明示承認が必要です。楽天へのPOST実証は未実施です。
+
 ### 認証と書き込みの安全策
 
 - 認証済み（`/mcp` の共有 Bearer 認証: OAuth 2.1 発行のアクセストークン、または設定済みの静的 Bearer API キー）のクライアントは、Contents / R-Cabinet の書き込みツールと、通常の RMS ツール（商品価格・在庫・クーポンなど）を **既定で利用可能** です。書き込みを無効にするグローバルな環境変数（`RMS_CONTENTS_ENABLE_WRITE` / `RMS_MCP_ENABLE_WRITE`）はありません。認証は変更していません。
