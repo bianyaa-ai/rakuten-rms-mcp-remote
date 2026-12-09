@@ -3,7 +3,7 @@ import {validationSchema,validateNewsletter} from './validate.js';
 import type {McpServer} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import {requestRmail,rmailStatus,issuePairingCode} from './bridge.js';
-import {textEdits,type Job} from './contracts.js';
+import {htmlDraftSchema,textEdits,type Job} from './contracts.js';
 export function registerRmailTools(server:McpServer){
  const run=async(job:Job)=>{const r=await requestRmail(job);return {...(!r.ok?{isError:true as const}:{}),content:[{type:'text' as const,text:JSON.stringify(r)}]};};
  const read={readOnlyHint:true,openWorldHint:true};
@@ -20,6 +20,7 @@ export function registerRmailTools(server:McpServer){
   const result=checkDraftPlan(a,template.data,drafts.data);
   return {content:[{type:'text' as const,text:JSON.stringify(result)}]};
  });
+ server.registerTool('rmail_create_html_draft',{description:'新規HTMLメールに件名・タイトル・HTMLソース・テキスト本文を入力し、送信一覧に新規下書き保存する。既存原稿変更・予約・送信は行わない。保存後に新規IDを返す。ユーザーが保存を依頼した場合のみ使用。',inputSchema:htmlDraftSchema,annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},a=>run({action:'html_draft',...a}));
  if(process.env.RMAIL_PILOT_ONLY==='1'){
   server.registerTool('rmail_issue_pairing_code',{description:'読み取り専用Windowsワーカーの一回限りの接続コードを発行（10分有効）。ユーザーの接続設定時のみ使用。',inputSchema:z.strictObject({}),annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},async()=>({content:[{type:'text' as const,text:JSON.stringify(issuePairingCode())}]}));
   return;
