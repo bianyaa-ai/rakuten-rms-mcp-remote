@@ -25,6 +25,7 @@ async function editor(page:Page,url:string,id:string){
  await page.goto(url,{waitUntil:'domcontentloaded',timeout:20000});
  await page.getByPlaceholder('メール件名を入力').waitFor({state:'visible',timeout:15000});
  if(new URL(page.url()).origin!==EDIT||!page.url().endsWith('/load/'+id))throw Error('editor');
+ if(await page.getByText('まだ保存していない編集途中のR-Mailがあります。読み込みますか？',{exact:true}).isVisible())throw Error('unsaved draft');
  await page.locator('[contenteditable=true]').first().waitFor({state:'visible',timeout:15000});
  const close=page.getByRole('button',{name:'閉じる',exact:true});
  if(await close.count()===1&&await close.isVisible())await close.click();
@@ -34,7 +35,7 @@ async function editor(page:Page,url:string,id:string){
 async function readEditor(page:Page){
  return page.evaluate(()=>({subject:(document.querySelector('input[placeholder="メール件名を入力"]') as HTMLInputElement)?.value,blocks:Array.from(document.querySelectorAll('[contenteditable=true]'),e=>({text:(e as HTMLElement).innerText,html:e.innerHTML})),images:Array.from(document.querySelectorAll('img')).filter(i=>i.src.startsWith('https://image.rakuten.co.jp/iwiss/')).map(i=>({src:i.src,href:i.closest('a')?.href})),links:Array.from(new Set(Array.from(document.querySelectorAll('a[href]'),a=>(a as HTMLAnchorElement).href).filter(x=>/^https:\/\/(?:item|www|coupon|search|link)\.rakuten\.co\.jp\//.test(x))))}));
 }
-export async function execute(page:Page,job:Job):Promise<Result>{
+export async function execute(page:Page,job:Job,expiresAt=Date.now()+90000):Promise<Result>{
  let submitted=false;
  try{
   if(job.action==='list')return ok({coverage:'first_page',rows:await list(page,job.kind)});
@@ -78,7 +79,9 @@ export async function execute(page:Page,job:Job):Promise<Result>{
   if(changed.subject!==job.subject||JSON.stringify(changed.blocks.map(b=>b.text))!==JSON.stringify(expected)||JSON.stringify(before.images)!==JSON.stringify(changed.images)||JSON.stringify(before.links)!==JSON.stringify(changed.links))return blocked('編集内容不一致');
   const save=page.getByRole('button',{name:'送信一覧に保存する',exact:true});
   if(await save.count()!==1||!await save.isEnabled())return blocked('保存不可');
-  submitted=true;await save.click();
+  // Never start a save when the server may already have timed out; leave time for readback.
+  if(!Number.isFinite(expiresAt)||expiresAt-Date.now()<45000)return blocked('保存・読戻しの残り時間不足。保存未実施');
+  submitted=true;await save.click({timeout:10000});
   await page.getByText('編集内容を保存しました。',{exact:false}).first().waitFor({state:'visible',timeout:15000});
   const drafts=await list(page,'draft');
   const matches=drafts.filter(r=>r.cells.includes(job.subject)&&r.id!==job.id&&!priorIds.has(r.id));
@@ -112,7 +115,7 @@ async function main(){
   while(true){
    const response=await post('poll',{});if(response.status===204){await new Promise(r=>setTimeout(r,1500));continue;}if(!response.ok)throw Error('poll failed');
    const envelope=await response.json() as {id:string;job:unknown;expiresAt:number};const parsed=jobSchema.safeParse(envelope.job);
-   const result=Date.now()+60000>envelope.expiresAt||!parsed.success?blocked('期限不足または入力不正'):await execute(current,parsed.data);
+   const result=Date.now()+60000>envelope.expiresAt||!parsed.success?blocked('期限不足または入力不正'):await execute(current,parsed.data,envelope.expiresAt);
    if(!(await post('result',{id:envelope.id,result})).ok)throw Error('result not acknowledged; stop');
    if(result.status==='verification_required')throw Error('Manual verification required; stop');
   }
