@@ -16,12 +16,12 @@ export const schema=z.object({
 type Input=z.infer<typeof schema>;
 const esc=(s:string|number)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const tag=(k:string,v:string|number)=>'<'+k+'>'+esc(v)+'</'+k+'>';
-export function fields(input:Input){const v=schema.parse(input);return {couponName:v.name,couponCaption:CAPTION,couponStartDate:v.start,couponEndDate:v.end,issueCount:v.count,itemType:4,discountType:1,discountFactor:v.discount,memberAvailMaxCount:1,combineFlag:0,displayFlag:1,couponImage:IMAGE,pcRedirectUrl:'https://www.rakuten.co.jp/iwiss/'};}
-export function xml(input:Input){const v=schema.parse(input);return '<?xml version="1.0" encoding="UTF-8"?><request><coupon>'+Object.entries(fields(v)).map(([k,val])=>tag(k,val)).join('')+'<otherConditions><otherCondition>'+tag('conditionTypeCode','RS003')+tag('startValue',v.minimum)+'</otherCondition></otherConditions></coupon></request>';}
+export function fields(input:Input){const v=schema.parse(input);return {couponName:v.name,couponCaption:CAPTION,couponStartDate:v.start,couponEndDate:v.end,issueCount:v.count,itemType:4,discountType:1,discountFactor:v.discount,memberAvailMaxCount:1,combineFlag:0,displayFlag:1,couponImage:IMAGE};}
+export function xml(input:Input){const v=schema.parse(input);return '<?xml version="1.0" encoding="UTF-8"?><couponIssueRequest><coupon>'+Object.entries(fields(v)).map(([k,val])=>tag(k,val)).join('')+'<otherConditions><otherCondition>'+tag('conditionTypeCode','RS003')+tag('startValue',v.minimum)+'</otherCondition></otherConditions></coupon></couponIssueRequest>';}
 type Node=Record<string,unknown>;
 function obj(v:unknown):Node{return v&&typeof v==='object'&&!Array.isArray(v)?v as Node:{};}
 function arr(v:unknown):unknown[]{return v==null?[]:Array.isArray(v)?v:[v];}
-export function verify(input:Input,c:Node){const expected=fields(input);const mismatch=Object.entries(expected).filter(([k,v])=>k!=='pcRedirectUrl'&&String(c[k])!==String(v)).map(([k])=>k);const cond=arr(obj(c.otherConditions).otherCondition).map(obj);const amounts=cond.filter(x=>x.conditionTypeCode==='RS003');if(amounts.length!==1||String(amounts[0]?.startValue)!==String(input.minimum))mismatch.push('minimum');if(cond.some(x=>!['RS001','RS002','RS003'].includes(String(x.conditionTypeCode))))mismatch.push('unexpected conditions');if(String(c.shopId)!=='372464')mismatch.push('shopId');return mismatch;}
+export function verify(input:Input,c:Node){const expected=fields(input);const mismatch=Object.entries(expected).filter(([k,v])=>String(c[k])!==String(v)).map(([k])=>k);const cond=arr(obj(c.otherConditions).otherCondition).map(obj);const amounts=cond.filter(x=>x.conditionTypeCode==='RS003');if(amounts.length!==1||String(amounts[0]?.startValue)!==String(input.minimum))mismatch.push('minimum');if(cond.some(x=>!['RS001','RS002','RS003'].includes(String(x.conditionTypeCode))))mismatch.push('unexpected conditions');if(String(c.shopId)!=='372464')mismatch.push('shopId');return mismatch;}
 const pending=new Set<string>();
 const uncertain=new Set<string>();
 export async function issue(raw:Input,request:typeof fetch=fetch){
@@ -31,6 +31,7 @@ export async function issue(raw:Input,request:typeof fetch=fetch){
  if(process.env.RMS_COUPON_FULL_ISSUE_ENABLED!=='true')throw new Error('Live issuance disabled until API contract validated');
  const s=process.env.RMS_SERVICE_SECRET?.trim(),k=process.env.RMS_LICENSE_KEY?.trim();if(!s||!k)throw new Error('RMS credentials missing');
  const key=v.name+'|'+v.start+'|'+v.end;
+ if(v.count*v.discount>60000)throw new Error('Pilot maximum total discount is 60000 yen');
  if(pending.has(key)||uncertain.has(key))throw new Error('Duplicate or uncertain issuance; reconcile in RMS first');
  pending.add(key);
  const headers={Authorization:'ESA '+Buffer.from(s+':'+k).toString('base64'),Accept:'application/xml','Content-Type':'application/xml; charset=utf-8'};
