@@ -17,7 +17,7 @@ type Input=z.infer<typeof schema>;
 const esc=(s:string|number)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const tag=(k:string,v:string|number)=>'<'+k+'>'+esc(v)+'</'+k+'>';
 export function fields(input:Input){const v=schema.parse(input);return {couponName:v.name,couponCaption:CAPTION,couponStartDate:v.start,couponEndDate:v.end,issueCount:v.count,itemType:4,discountType:1,discountFactor:v.discount,memberAvailMaxCount:1,combineFlag:0,displayFlag:1,couponImage:IMAGE};}
-export function xml(input:Input){const v=schema.parse(input);return '<?xml version="1.0" encoding="UTF-8"?><couponIssueRequest><coupon>'+Object.entries(fields(v)).map(([k,val])=>tag(k,val)).join('')+'<otherConditions><otherCondition>'+tag('conditionTypeCode','RS003')+tag('startValue',v.minimum)+'</otherCondition></otherConditions></coupon></couponIssueRequest>';}
+export function xml(input:Input){const v=schema.parse(input);return '<?xml version="1.0" encoding="UTF-8"?><request><couponIssueRequest><coupon>'+Object.entries(fields(v)).map(([k,val])=>tag(k,val)).join('')+'<otherConditions><otherCondition>'+tag('conditionTypeCode','RS003')+tag('startValue',v.minimum)+'</otherCondition></otherConditions></coupon></couponIssueRequest></request>';}
 type Node=Record<string,unknown>;
 function obj(v:unknown):Node{return v&&typeof v==='object'&&!Array.isArray(v)?v as Node:{};}
 function arr(v:unknown):unknown[]{return v==null?[]:Array.isArray(v)?v:[v];}
