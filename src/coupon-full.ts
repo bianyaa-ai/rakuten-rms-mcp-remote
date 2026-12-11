@@ -11,12 +11,12 @@ const date=z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+09:00$/).refi
 export const schema=z.object({
  name:z.string().min(1).max(100),start:date,end:date,
  minimum:z.number().int().min(1).max(999999999),discount:z.number().int().positive(),
- count:z.number().int().min(1).max(10000),confirmIssue:z.boolean().default(false)
+ count:z.number().int().min(1).max(10000),confirmIssue:z.boolean().default(false),visibility:z.enum(['public','limited']).default('public')
 }).strict().refine(v=>v.discount<v.minimum,'Discount must be below minimum').refine(v=>Date.parse(v.end)>Date.parse(v.start),'Invalid period');
-type Input=z.infer<typeof schema>;
+type Input=z.input<typeof schema>;
 const esc=(s:string|number)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 const tag=(k:string,v:string|number)=>'<'+k+'>'+esc(v)+'</'+k+'>';
-export function fields(input:Input){const v=schema.parse(input);return {couponName:v.name,couponCaption:CAPTION,couponStartDate:v.start,couponEndDate:v.end,couponImage:IMAGE,issueCount:v.count,itemType:4,discountType:1,discountFactor:v.discount,memberAvailMaxCount:1,combineFlag:0,displayFlag:1};}
+export function fields(input:Input){const v=schema.parse(input);return {couponName:v.name,couponCaption:CAPTION,couponStartDate:v.start,couponEndDate:v.end,couponImage:IMAGE,issueCount:v.count,itemType:4,discountType:1,discountFactor:v.discount,memberAvailMaxCount:1,combineFlag:0,displayFlag:v.visibility==='limited'?0:1};}
 export function xml(input:Input){const v=schema.parse(input);return '<?xml version="1.0" encoding="UTF-8"?><request><couponIssueRequest><coupon>'+Object.entries(fields(v)).map(([k,val])=>(k==='combineFlag'?'<purchaseHistoryCond><type>0</type></purchaseHistoryCond><multiRankCond><rankCond>0</rankCond></multiRankCond><genderCond>NONE</genderCond><ageRangeCond><lowerBound>0</lowerBound><upperBound>0</upperBound></ageRangeCond><birthmonthCond>0</birthmonthCond><multiPrefectureCond><prefectureCond>NONE</prefectureCond></multiPrefectureCond>':'')+tag(k,val)).join('')+'<otherConditions><otherCondition>'+tag('conditionTypeCode','RS003')+tag('startValue',v.minimum)+'</otherCondition></otherConditions></coupon></couponIssueRequest></request>';}
 type Node=Record<string,unknown>;
 function obj(v:unknown):Node{return v&&typeof v==='object'&&!Array.isArray(v)?v as Node:{};}
@@ -54,4 +54,4 @@ export async function issue(raw:Input,request:typeof fetch=fetch){
  return {couponCode:code,verified:mismatches.length===0,mismatches,pcGetUrl:mismatches.length?null:url,doNotRetry:true};
  }finally{pending.delete(key);}
 }
-export function registerCouponFullTools(server:McpServer){server.registerTool('rms_issue_coupon_full',{description:'店内全品・金額条件付き円引クーポン。既定はプレビュー。実発行は明示承認とサーバー側有効化が必要。商品限定は対象外。発行後照合。',inputSchema:schema,annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},async input=>{try{return {content:[{type:'text' as const,text:JSON.stringify(await issue(input))}]};}catch(e){return {isError:true,content:[{type:'text' as const,text:e instanceof Error?e.message:String(e)}]};}});}
+export function registerCouponFullTools(server:McpServer){server.registerTool('rms_issue_coupon_full',{description:'店内全品・金額条件付き円引クーポン。既定はプレビュー。実発行は明示承認とサーバー側有効化が必要。商品限定は対象外。公開範囲はvisibility=limitedで限定公開、publicで全ユーザー公開。発行後照合。',inputSchema:schema,annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true}},async input=>{try{return {content:[{type:'text' as const,text:JSON.stringify(await issue(input))}]};}catch(e){return {isError:true,content:[{type:'text' as const,text:e instanceof Error?e.message:String(e)}]};}});}
