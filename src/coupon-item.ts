@@ -42,9 +42,36 @@ export function compareItemCoupon(raw:Input,readback:Node){
  if(missing.length||unexpected.length||actual.length!==p.targetCount)mismatch.push('items');
  return {verified:mismatch.length===0,mismatch,missing,unexpected,expectedCount:p.targetCount,actualCount:actual.length};
 }
+
+export const stockEvidenceSchema=z.object({
+ manageNumber:id,variantList:z.array(z.string().min(1)).min(1).max(1000),
+ inventories:z.array(z.object({variantId:z.string().min(1),quantity:z.number().int().nonnegative()}).strict()).max(1000)
+}).strict();
+type StockEvidence=z.infer<typeof stockEvidenceSchema>;
+export function previewStockFiltered(raw:Input,evidence:StockEvidence[]){
+ const initial=previewItemCoupon(raw);
+ const byId=new Map<string,StockEvidence[]>();
+ for(const row of evidence){const list=byId.get(row.manageNumber)??[];list.push(row);byId.set(row.manageNumber,list);}
+ const outOfStock:string[]=[],unknown:string[]=[],eligible:string[]=[];
+ for(const number of initial.manageNumbers){
+  const rows=byId.get(number);
+  if(!rows||rows.length!==1){unknown.push(number);continue;}
+  const row=rows[0]!;
+  const expected=new Set(row.variantList),actual=new Map(row.inventories.map(x=>[x.variantId,x.quantity]));
+  if(expected.size!==row.variantList.length||actual.size!==row.inventories.length||actual.size!==expected.size||[...expected].some(x=>!actual.has(x))||[...actual.values()].some(q=>!Number.isSafeInteger(q)||q<0)){unknown.push(number);continue;}
+  if([...actual.values()].some(q=>q>0))eligible.push(number);else outOfStock.push(number);
+ }
+ const preview=eligible.length?previewItemCoupon({...raw,manageNumbers:eligible,excludeManageNumbers:[]}):null;
+ return {preview,eligible,outOfStock,unknown,complete:unknown.length===0,liveIssueSupported:false,warning:'Caller-supplied RMS stock evidence; refresh before approval. Unknown products are excluded, not treated as zero.'};
+}
+
 export function registerItemCouponTools(server:McpServer){
  server.registerTool('rms_preview_item_coupon',{description:'商品管理番号リストから商品限定％OFFクーポンの候補XMLを生成。重複・明示除外を処理。既存クーポンの対象番号を再利用可能。楽天への書き込みなし。在庫・価格・利益率は別途照合。',inputSchema:itemCouponSchema,annotations:{readOnlyHint:true,openWorldHint:false}},async input=>{
  try{return {content:[{type:'text' as const,text:JSON.stringify(previewItemCoupon(input))}]};}
+ catch(e){return {isError:true,content:[{type:'text' as const,text:e instanceof Error?e.message:String(e)}]};}
+ });
+ server.registerTool('rms_preview_stock_filtered_item_coupon',{description:'取得済みRMS SKU一覧と在庫応答を照合し全SKU欠品・取得不明を自動除外。読み取り専用。証跡は呼出側から入力し、発行前に再取得が必要。',inputSchema:z.object({expected:itemCouponSchema,evidence:z.array(stockEvidenceSchema).max(3000)}),annotations:{readOnlyHint:true,openWorldHint:false}},async input=>{
+ try{return {content:[{type:'text' as const,text:JSON.stringify(previewStockFiltered(input.expected,input.evidence))}]};}
  catch(e){return {isError:true,content:[{type:'text' as const,text:e instanceof Error?e.message:String(e)}]};}
  });
  server.registerTool('rms_compare_item_coupon',{description:'発行予定の条件と取得済みクーポン詳細JSONを照合。対象商品の過不足、重複、金額・期間・画像・併用条件を検証。書き込みなし。',inputSchema:z.object({expected:itemCouponSchema,readback:z.record(z.string(),z.unknown())}),annotations:{readOnlyHint:true,openWorldHint:false}},async input=>{
