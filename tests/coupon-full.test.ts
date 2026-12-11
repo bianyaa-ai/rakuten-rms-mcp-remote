@@ -3,6 +3,7 @@ import { schema,xml,fields,verify,issue,CAPTION,IMAGE } from '../src/coupon-full
 const input={name:'【買い逃し応援！】8,000円以上300円OFF',start:'2099-12-11T20:00:00+09:00',end:'2099-12-15T23:59:59+09:00',minimum:8000,discount:300,count:200,confirmIssue:false};
 const readback={...fields(input),shopId:'372464',otherConditions:{otherCondition:[{conditionTypeCode:'RS003',startValue:'8000'}]}};
 describe('full coupon issue',()=>{
+ it('uses the published issue request root and omits redirect URL',()=>{expect(xml(input)).toContain('<couponIssueRequest><coupon>');expect(xml(input)).toContain('</coupon></couponIssueRequest>');expect(xml(input)).not.toContain('pcRedirectUrl');});
  it('builds nested minimum condition',()=>{expect(xml(input)).toContain('<otherConditions><otherCondition><conditionTypeCode>RS003</conditionTypeCode><startValue>8000</startValue></otherCondition></otherConditions>');});
  it('sets standard fields',()=>{expect(fields(input)).toMatchObject({couponCaption:CAPTION,couponImage:IMAGE,combineFlag:0,displayFlag:1,itemType:4,memberAvailMaxCount:1,issueCount:200});});
  it('escapes XML',()=>{expect(xml({...input,name:'A<&'})).toContain('A&lt;&amp;');});
