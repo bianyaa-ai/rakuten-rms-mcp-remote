@@ -35,7 +35,7 @@ export async function issue(raw:Input,request:typeof fetch=fetch){
  if(pending.has(key)||uncertain.has(key))throw new Error('Duplicate or uncertain issuance; reconcile in RMS first');
  pending.add(key);
  const headers={Authorization:'ESA '+Buffer.from(s+':'+k).toString('base64'),Accept:'application/xml','Content-Type':'application/xml; charset=utf-8'};
- const call=async(path:string,method='GET',payload?:string)=>{const r=await request('https://api.rms.rakuten.co.jp/es/1.0/coupon/'+path,{method,headers,body:payload,redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)throw new Error('RMS HTTP '+r.status);return obj(parser.parse(await r.text()));};
+ const call=async(path:string,method='GET',payload?:string)=>{const r=await request('https://api.rms.rakuten.co.jp/es/1.0/coupon/'+path,{method,headers,body:payload,redirect:'error',signal:AbortSignal.timeout(30000)});const response=await r.text();if(!r.ok){const safe=response.replaceAll(s,'[REDACTED]').replaceAll(k,'[REDACTED]').replace(/<couponCaption>[\s\S]*?<\/couponCaption>/g,'[REDACTED]').slice(0,3000);throw new Error('RMS '+method+' '+path.split('?')[0]+' HTTP '+r.status+': '+safe);}return obj(parser.parse(response));};
  try{
  const search=obj((await call('search?hits=100&page=1&couponName='+encodeURIComponent(v.name))).result);
  if(!/^\d+$/.test(String(search.allCount)))throw new Error('Unverified search response');
