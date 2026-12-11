@@ -1,3 +1,4 @@
+import { registerItemCouponTools } from './coupon-item.js';
 import { registerCouponFullTools } from './coupon-full.js';
 import { registerProductTools } from './product-create.js';
 import { registerBudgetTools } from './rpp/budget.js';
@@ -27,5 +28,6 @@ export function createUnifiedServer() {
   registerBudgetTools(server);
   registerProductTools(server);
   registerCouponFullTools(server);
+  registerItemCouponTools(server);
   return server;
 }
