@@ -28,6 +28,15 @@ describe('scheduler decisions',()=>{
 });
 describe('durable jobs using mock RMS only',()=>{
   it('preview, reserve, cancel without writes',async()=>{const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');const reserved=reserve(j.id,new Date(Date.now()+15000).toISOString(),true);expect(reserved.phase).toBe('queued');tick();expect(api.item.patch).not.toHaveBeenCalled();expect(cancel(j.id).phase).toBe('cancelled');});
+  it('runs persisted due reservation and restores at expiry without a client request',async()=>{
+    const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');
+    const runAt=new Date(Date.now()+10000).toISOString();reserve(j.id,runAt,true);
+    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(runAt));
+    tick();await wait(j.id,'finished');expect(status(j.id).counts.done).toBe(1);
+    clock.mockReturnValue(Date.parse(status(j.id).expiresAt));
+    tick();await wait(j.id,'finished');expect(status(j.id).counts.restored).toBe(1);
+    tick();expect(api.item.patch).toHaveBeenCalledTimes(2);expect(title).toBe('[公式] IWISS 工具');
+  });
   it('title-only patch and readback followed by exact restore',async()=>{const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');execute(j.id,false,true);await wait(j.id,'finished');expect(status(j.id).counts.done).toBe(1);expect(api.item.patch).toHaveBeenCalledWith('one',{title:'P3倍 IWISS 工具'});execute(j.id,true);await wait(j.id,'finished');expect(status(j.id).counts.restored).toBe(1);expect(title).toBe('[公式] IWISS 工具');});
   it('refuses externally changed titles',async()=>{const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');title='new title';execute(j.id);await wait(j.id,'finished');expect(status(j.id).counts.conflict).toBe(1);expect(api.item.patch).not.toHaveBeenCalled();});
   it('stops on ambiguous write and does not claim ownership on retry',async()=>{const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');api.item.patch.mockImplementationOnce(async(_id,data)=>{title=data.title;throw new Error('timeout');});execute(j.id);await wait(j.id,'interrupted');execute(j.id);await wait(j.id,'finished');expect(status(j.id).counts.conflict).toBe(1);expect(api.item.patch).toHaveBeenCalledTimes(1);execute(j.id,true);await wait(j.id,'finished');expect(api.item.patch).toHaveBeenCalledTimes(1);});
