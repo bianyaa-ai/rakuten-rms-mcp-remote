@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { hasCredentials } from 'rakuten-rms-mcp';
 import app from './app.js';
+import { startBulkTitleScheduler } from './bulk-title/jobs.js';
+import { ensureRetryPatchApplied } from './core-patch.js';
 
 function requireAuthConfig(): void {
   const hasPass = Boolean(process.env.RMS_MCP_OAUTH_PASSCODE?.trim());
@@ -24,6 +26,7 @@ function startLocal(): void {
   app.listen(port, '0.0.0.0', () => {
     console.error(`rakuten-rms-mcp-remote listening on 0.0.0.0:${port}`);
     console.error(`MCP endpoint: http://127.0.0.1:${port}/mcp`);
+    try { ensureRetryPatchApplied(); startBulkTitleScheduler(); } catch (e) { console.error('Bulk title scheduler unavailable:', String(e)); }
   });
 }
 
