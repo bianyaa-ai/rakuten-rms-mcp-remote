@@ -1,3 +1,4 @@
+import { registerBulkPriceTools } from './bulk-price.js';
 import { registerBulkTitleTools } from './bulk-title/index.js';
 import { registerItemCouponTools } from './coupon-item.js';
 import { registerCouponFullTools } from './coupon-full.js';
@@ -31,5 +32,6 @@ export function createUnifiedServer() {
   registerCouponFullTools(server);
   registerItemCouponTools(server);
   registerBulkTitleTools(server);
+  registerBulkPriceTools(server);
   return server;
 }
