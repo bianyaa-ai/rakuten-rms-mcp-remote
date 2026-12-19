@@ -38,7 +38,7 @@ export async function pointRead(context:BrowserContext,shop:string,query:{kind:'
    if(n===1)total=data.total;
    if(total!==data.total||total>300||data.first!==rows.length+1||data.last-data.first+1!==data.rows.length)throw new Error('Page count mismatch');
    if(query.kind==='detail'&&data.rows.some(r=>r.id===query.id)){
-    const item=page.locator('.ganttview-vtheader-item').filter({has:page.locator('.ganttview-vtheader-id').getByText(query.id!,{exact:true})});
+    const item=page.locator('.ganttview-vtheader-item').filter({has:page.locator('.ganttview-vtheader-id').filter({hasText:new RegExp('^'+query.id+'$')})});
     if(await item.count()!==1)throw new Error('ID not unique');
     const link=item.locator('a.name_link');
     if(await link.count()!==1)throw new Error('Link mismatch');
@@ -79,6 +79,6 @@ export async function runPointReadWorker(context:BrowserContext,base:string,toke
    if(!/^[\da-f-]{36}$/.test(j.id)||!['list','detail'].includes(j.query?.kind)||(j.query.kind==='detail'&&!/^\d+$/.test(j.query.id||'')))throw new Error('Invalid read job');
    const result=Date.now()+90000>j.expiresAt?{ok:false,message:'読取期限不足'}:await pointRead(context,shop,j.query);
    const sent=await post('result',{id:j.id,result});if(!sent.ok)throw new Error('Result unacknowledged');
-  }catch{console.error('店舗ポイント参照Worker停止（RPPは継続）。管理者が接続を確認してください。');return;}
+  }catch{console.error('店舗ポイント専用Worker停止。管理者が接続を確認してください。');return;}
  }
 }

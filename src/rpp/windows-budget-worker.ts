@@ -1,4 +1,3 @@
-import { runPointReadWorker } from '../store-point/windows-read.js';
 import { chromium } from 'playwright-core';
 import { createInterface } from 'node:readline/promises';
 import { campaignBudgetSession } from './campaign-budget.js';
@@ -24,7 +23,6 @@ try {
  const initial=await operateBudget(session(),shop);
  if(!initial.ok) throw new Error('Initial budget verification failed');
  console.log(JSON.stringify(initial));
- void runPointReadWorker(context,base,token,shop);
  const post=(path:string,body:unknown)=>fetch(base+'/rpp/budget-worker/'+path,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
  while(true){
    const poll=await post('poll',{});
