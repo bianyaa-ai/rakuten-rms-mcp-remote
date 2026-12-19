@@ -1,3 +1,4 @@
+import { registerPointTools } from './store-point/index.js';
 import { registerBulkPriceTools } from './bulk-price.js';
 import { registerBulkTitleTools } from './bulk-title/index.js';
 import { registerItemCouponTools } from './coupon-item.js';
@@ -33,5 +34,6 @@ export function createUnifiedServer() {
   registerItemCouponTools(server);
   registerBulkTitleTools(server);
   registerBulkPriceTools(server);
+  registerPointTools(server);
   return server;
 }
