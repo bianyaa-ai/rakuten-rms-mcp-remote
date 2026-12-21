@@ -1,15 +1,29 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { createApis } from 'rakuten-rms-mcp';
-import { ACTIVE_PROGRESS } from 'rakuten-rms-mcp/dist/apis/order.js';
-import { toRmsDatetime } from 'rakuten-rms-mcp/dist/utils/dates.js';
-import { formatYmd, nowJst, addDaysYmd, parseYmdOrDefault } from 'rakuten-rms-mcp/dist/utils/dates.js';
-import { jsonResult, textResult } from 'rakuten-rms-mcp/dist/utils/result.js';
 
+const ACTIVE_PROGRESS = [100, 200, 300, 400, 500, 600, 700];
 const CHUNK_SIZE = 100;
-
 type AnyRecord = Record<string, any>;
 
+function ymd(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+function shiftYmd(value: string, days: number): string {
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + days));
+  return date.toISOString().slice(0, 10);
+}
+function rmsDatetime(value: string, end: boolean): string {
+  return `${value}T${end ? '23:59:59' : '00:00:00'}+0900`;
+}
+function validYmd(value: string): boolean {
+  return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+}
 function isRecord(value: unknown): value is AnyRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -27,15 +41,17 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
       }),
     },
     async ({ manage_number, start_date, end_date }) => {
-      const today = formatYmd(nowJst());
-      const start = parseYmdOrDefault(start_date, addDaysYmd(today, -30));
-      const end = parseYmdOrDefault(end_date, today);
-      if (start > end) throw new Error('start_date must be on or before end_date');
+      const today = ymd(new Date());
+      const start = start_date ?? shiftYmd(today, -30);
+      const end = end_date ?? today;
+      if (!validYmd(start) || !validYmd(end) || start > end) {
+        throw new Error('start_date/end_date must be valid YYYY-MM-DD dates and start_date must be <= end_date');
+      }
 
       const { order, purchaseItem } = createApis();
       const searched = await order.searchOrders({
-        startDatetime: toRmsDatetime(start, false),
-        endDatetime: toRmsDatetime(end, true),
+        startDatetime: rmsDatetime(start, false),
+        endDatetime: rmsDatetime(end, true),
         dateType: 1,
         progressList: ACTIVE_PROGRESS,
       });
@@ -60,8 +76,7 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
           for (const pkg of Array.isArray(orderModel.PackageModelList) ? orderModel.PackageModelList : []) {
             if (!isRecord(pkg)) continue;
             for (const item of Array.isArray(pkg.ItemModelList) ? pkg.ItemModelList : []) {
-              if (!isRecord(item)) continue;
-              if (item.manageNumber !== manage_number) continue;
+              if (!isRecord(item) || item.manageNumber !== manage_number) continue;
               const quantity = Number(item.units ?? 0);
               if (!Number.isFinite(quantity) || quantity < 0) {
                 throw new Error('RMS returned an invalid item quantity; aggregation stopped.');
@@ -78,7 +93,7 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
         }
       }
 
-      return jsonResult({
+      const result = {
         manage_number,
         period: { start_date: start, end_date: end },
         searched_orders: orderNumbers.length,
@@ -89,7 +104,8 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
         progress_filter: ACTIVE_PROGRESS,
         complete: fetchedOrders === orderNumbers.length,
         matched_order_numbers: matchedOrderNumbers,
-      });
+      };
+      return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
     },
   );
 }
