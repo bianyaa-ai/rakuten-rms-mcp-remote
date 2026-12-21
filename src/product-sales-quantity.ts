@@ -3,7 +3,8 @@ import * as z from 'zod/v4';
 import { createApis } from 'rakuten-rms-mcp';
 
 const ACTIVE_PROGRESS = [100, 200, 300, 400, 500, 600, 700];
-const CHUNK_SIZE = 100;\nconst CONCURRENCY = 3;
+const CHUNK_SIZE = 100;
+const CONCURRENCY = 3;
 type AnyRecord = Record<string, any>;
 
 function ymd(date: Date): string {
