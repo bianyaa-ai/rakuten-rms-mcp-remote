@@ -255,6 +255,29 @@ function checkExistingLayouts(
   }
 }
 
+// Split ordered widget IDs into WIDGET modules. Rakuten currently rejects
+// more than 10 widgets inside one module (BE0003).
+function groupWidgetIds(widgetIds: string[], minGroups = 1): string[][] {
+  if (widgetIds.length === 0) throw new Error("widgetIdがありません");
+  const groupCount = Math.max(minGroups, Math.ceil(widgetIds.length / 10));
+  if (groupCount > widgetIds.length) {
+    throw new Error("既存WIDGETモジュール数に対してパーツ数が不足しています。既存モジュールを削除せずに更新できません。");
+  }
+  const groups: string[][] = [];
+  const baseSize = Math.floor(widgetIds.length / groupCount);
+  const remainder = widgetIds.length % groupCount;
+  let offset = 0;
+  for (let i = 0; i < groupCount; i++) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    groups.push(widgetIds.slice(offset, offset + size));
+    offset += size;
+  }
+  if (groups.some(group => group.length < 1 || group.length > 10)) {
+    throw new Error("WIDGETモジュールのパーツ数が不正です");
+  }
+  return groups;
+}
+
 // ----------------------------------------
 // Read back created layout
 // ----------------------------------------
@@ -317,22 +340,16 @@ async function verifyCreatedLayout(
     );
   }
 
-  const widgetModule =
-    Array.isArray(layout.modules)
-      ? layout.modules.find(
-          (module: any) =>
-            module.type === "WIDGET"
-        )
-      : undefined;
-
-  const returnedWidgetIds =
-    Array.isArray(
-      widgetModule?.details?.widgets
-    )
-      ? widgetModule.details.widgets.map(
-          (widget: any) => widget.widgetId
-        )
-      : null;
+  const widgetModules = Array.isArray(layout.modules)
+    ? layout.modules.filter((module: any) => module.type === "WIDGET")
+    : [];
+  const returnedWidgetIds = widgetModules.length > 0 && widgetModules.every(
+    (module: any) => Array.isArray(module.details?.widgets)
+  )
+    ? widgetModules.flatMap((module: any) =>
+        module.details.widgets.map((widget: any) => widget.widgetId)
+      )
+    : null;
 
   const widgetOrderVerified =
     returnedWidgetIds !== null &&
@@ -428,19 +445,12 @@ async function createPrivateContents(
       },
 
       modules: [
-        {
-          type: "HEADER"
-        },
-        {
+        { type: "HEADER" },
+        ...groupWidgetIds(input.widgetIds).map((widgetIds) => ({
           type: "WIDGET",
-
-          details: {
-            widgetIds: input.widgetIds
-          }
-        },
-        {
-          type: "FOOTER"
-        }
+          details: { widgetIds }
+        })),
+        { type: "FOOTER" }
       ]
     };
 
