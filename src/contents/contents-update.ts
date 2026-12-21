@@ -62,8 +62,9 @@ const previewInputSchema = {
   ),
 
   widgetIds: widgetIdsSchema.describe(
-    "更新後の全widgetIdを表示順に指定する。既存widgetIdを省略してはいけない"
-  )
+    "更新後の全widgetIdを表示順に指定する。取り外すIDはdetachWidgetIdsにも明記する"
+  ),
+  detachWidgetIds: z.array(uuidSchema).optional().describe("ページから取り外す既存widgetId。省略時は取り外し禁止。パーツ本体は削除しない")
 };
 
 const updateInputSchema = {
@@ -291,7 +292,8 @@ function getCurrentWidgetIds(
 
 function checkWidgetChanges(
   currentIds: string[],
-  requestedIds: string[]
+  requestedIds: string[],
+  detachWidgetIds: string[] = []
 ) {
   const normalizedRequested =
     requestedIds.map(
@@ -311,11 +313,13 @@ function checkWidgetChanges(
         )
     );
 
-  if (removedIds.length > 0) {
+  const approved = detachWidgetIds.map(id => id.toLowerCase()).sort();
+  const actual = removedIds.map(id => id.toLowerCase()).sort();
+  if (JSON.stringify(approved) !== JSON.stringify(actual)) {
     throw new Error(
       JSON.stringify({
         message:
-          "既存パーツの削除・置換は禁止されています",
+          "取り外し対象がdetachWidgetIdsと完全一致しません",
         removedWidgetIds: removedIds,
         updated: false
       })
@@ -426,7 +430,8 @@ async function previewUpdate(
   const changes =
     checkWidgetChanges(
       currentIds,
-      input.widgetIds
+      input.widgetIds,
+      input.detachWidgetIds
     );
 
   const payload =
@@ -523,7 +528,8 @@ async function executeUpdate(
     const changes =
       checkWidgetChanges(
         currentIds,
-        input.widgetIds
+        input.widgetIds,
+        input.detachWidgetIds
       );
 
     if (changes.unchanged) {
@@ -722,14 +728,16 @@ async function executeUpdate(
         .flatMap((module: any) => module.details.widgets.map((widget: any) => widget.widgetId));
       const existingWidgetsPreserved = currentLayout.modules
         .filter((module: any) => module.type === "WIDGET")
-        .flatMap((module: any) => module.details.widgets)
+        .flatMap((module: any) => module.details?.widgets ?? [])
+        .filter((oldWidget: any) => !changes.removedWidgetIds.includes(oldWidget.widgetId))
         .every((oldWidget: any) => updatedWidgetIds.includes(oldWidget.widgetId));
+      const detachedWidgetsVerified = changes.removedWidgetIds.every(id => !updatedWidgetIds.some((returned: string) => returned.toLowerCase() === id.toLowerCase()));
 
       verified =
         widgetOrderVerified &&
         moduleIdsVerified &&
         settingsVerified &&
-        existingWidgetsPreserved;
+        existingWidgetsPreserved && detachedWidgetsVerified;
 
       verification = {
         verified,
@@ -737,6 +745,7 @@ async function executeUpdate(
         moduleIdsVerified,
         settingsVerified,
         existingWidgetsPreserved,
+        detachedWidgetsVerified,
 
         revisionId:
           updatedLayout.revisionId,
@@ -852,7 +861,7 @@ export function registerContentsUpdateTools(
     {
       description:
         "非公開コンテンツページの更新予定内容を確認する。" +
-        "既存moduleIdとwidgetIdを保持する。" +
+        "既存moduleIdを保持し、明示された取り外し対象のみ構成から除外する。" +
         "楽天側への変更は行わない。" +
         "楽天公式Dry-Runではなくローカル事前確認。" +
         "revisionIdと更新予定payloadを返す。",
@@ -883,8 +892,8 @@ export function registerContentsUpdateTools(
     "contents_update",
     {
       description:
-        "既存の非公開コンテンツページにパーツを追加または並べ替える。" +
-        "既存パーツの削除・置換は禁止。" +
+        "既存の非公開コンテンツページにパーツを追加・並べ替え・置換・取り外しする。" +
+        "取り外すIDはdetachWidgetIdsに明記し、差し替えは新規widgetIdを指定する。パーツ本体の削除は禁止。" +
         "layoutId、location、revisionIdを照合する。" +
         "ユーザーの明示承認が必要。" +
         "非公開・SEO OFF・トピックス非表示を維持する。" +
