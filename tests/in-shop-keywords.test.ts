@@ -11,7 +11,7 @@ describe("IN_SHOP_KEYWORDS", () => {
     const w = input([{...entry("IH 鍋"),displayText:"IH対応鍋"}]);
     expect(widgetSchema.parse(w)).toEqual(w);
   });
-  it.each([[], Array.from({length:11},(_,i)=>entry("鍋"+i)), [entry(" ")], [entry("a".repeat(31))], [entry("a\nb")], [entry("IH"),entry("ＩＨ")], [{...entry("鍋"),keywordType:"OTHER"}], [{...entry("鍋"),url:"https://example.com"}]])("rejects invalid body %#", (...args) => {
-    expect(widgetSchema.safeParse(input(args[0] as unknown[])).success).toBe(false);
+  it.each([[], Array.from({length:11},(_,i)=>entry("鍋"+i)), [entry(" ")], [entry("a".repeat(31))], [entry("a\nb")], [entry("IH"),entry("ＩＨ")], [{...entry("鍋"),keywordType:"OTHER"}], [{...entry("鍋"),url:"https://example.com"}]].map(body => ({body})))("rejects invalid body %#", ({body}) => {
+    expect(widgetSchema.safeParse(input(body)).success).toBe(false);
   });
 });
