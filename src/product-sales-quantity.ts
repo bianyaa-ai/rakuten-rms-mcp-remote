@@ -22,7 +22,7 @@ function rmsDatetime(value: string, end: boolean): string {
   return `${value}T${end ? '23:59:59' : '00:00:00'}+0900`;
 }
 function validYmd(value: string): boolean {
-  return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
 }
 function isRecord(value: unknown): value is AnyRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
