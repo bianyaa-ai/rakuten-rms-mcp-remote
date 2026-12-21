@@ -270,6 +270,17 @@ export const shopNoticeSchema = z.object({
 // Common widgets: conservative MCP input subset based on layout GET.
 // Rakuten creation acceptance must be verified separately.
 // ----------------------------------------
+// Conservative MCP limits based on existing RMS layouts, not official maxima.
+const keywordTextSchema = shortText(30).refine(v => v.trim().length > 0 && !/[\u0000-\u001F\u007F<>]/.test(v));
+export const inShopKeywordsSchema = z.object({
+  type: z.literal("IN_SHOP_KEYWORDS"),
+  body: z.array(z.object({
+    keywordType: z.literal("IN_SHOP_SEARCH"),
+    displayText: keywordTextSchema,
+    searchText: keywordTextSchema
+  }).strict()).min(1).max(10)
+}).strict().refine(w => new Set(w.body.map(b => b.searchText.trim().normalize("NFKC").toLowerCase())).size === w.body.length, "検索キーワードが重複しています");
+
 const inShopRankingSchema = z.object({
   type: z.literal("IN_SHOP_RANKING"),
   displayFormat: z.literal("LANDSCAPE")
@@ -320,6 +331,7 @@ export const widgetSchema = z.discriminatedUnion(
     hyperlinkSchema,
     videoSchema,
     shopNoticeSchema,
+    inShopKeywordsSchema,
     inShopRankingSchema,
     filteredItemListSchema,
     itemReviewSchema,
@@ -529,7 +541,7 @@ export function registerWidgetTools(
         "実際の登録はcontents_widget_createで行う。" +
         "TITLE、TEXT、LARGE_IMAGE、SMALL_IMAGE、" +
         "ITEM_LIST、HYPERLINK、VIDEO、SHOP_NOTICE（TEXT形式、暫定上限3件）、" +
-        "IN_SHOP_RANKING、FILTERED_ITEM_LIST、ITEM_REVIEW、LARGE_COMMON_BANNERS（標準設定の限定対応）に対応。",
+        "IN_SHOP_KEYWORDS（店舗内検索、暫定上限10件・各30文字）、IN_SHOP_RANKING、FILTERED_ITEM_LIST、ITEM_REVIEW、LARGE_COMMON_BANNERS（標準設定の限定対応）に対応。",
 
       inputSchema: z.object({
         widget: widgetSchema
