@@ -73,15 +73,15 @@ npm start
 | `contents_create` | **書き込み** |
 | `contents_update` | **書き込み** |
 
-### 複数WIDGETモジュール（パーツ数上限対応）
+### WIDGETモジュールのパーツ数上限
 
-楽天コンテンツでは、1つのWIDGETモジュール内に登録できるパーツ数が10件を超えると `BE0003 Number of elements exceeds limit` で拒否されます。このホストは `contents_create` / `contents_update` でwidgetIdを表示順に受け取り、最大10件ずつ複数のWIDGETモジュールへ自動分割します。
+楽天RMSの実環境検証では、1つのCONTENTSレイアウトに2つ目のWIDGETモジュールを指定すると `BE0012 The combination of values is invalid` で拒否されました。また、1モジュール内のパーツ数が10件を超える場合は `BE0003 Number of elements exceeds limit` で拒否されます。
 
-- 11件以上の新規ページは複数WIDGETモジュールで作成します。
-- 更新時は既存WIDGETモジュールのmoduleIdを保持し、必要なモジュールを追加します。
-- 既存widgetIdの削除は禁止し、すべてのWIDGETモジュールから順序どおりに再取得して照合します。
-- 既存モジュール数を減らす必要がある入力や、空のWIDGETモジュールが必要になる入力は安全のため拒否します。
-- 追加モジュールのRMS側での受理は、実際の非公開ページで検証してから運用します。
+- 現時点で確認できた構成は HEADER / WIDGET / FOOTER の3モジュールです。
+- WIDGETは1ページにつき1つ、最大10パーツとして扱います。
+- 11件以上の新規作成・更新は、楽天APIへ書き込む前にMCP側でエラーにします。
+- 複数WIDGETモジュール対応は楽天API側の有効な構成が確認できるまで提供しません。
+- 11件以上のコンテンツを掲載する場合は、ページを分割するか、別の楽天ページ機能を検討してください。
 
 ### お知らせ（SHOP_NOTICE）
 
