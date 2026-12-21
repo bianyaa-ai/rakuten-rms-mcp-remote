@@ -1,9 +1,10 @@
 name: Product sales quantity build check
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/product-sales-*']
     paths:
       - 'src/product-sales-quantity.ts'
+      - 'tests/product-sales-quantity.test.ts'
       - 'src/server.ts'
       - 'package.json'
       - 'package-lock.json'
@@ -25,3 +26,4 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - run: npm test
