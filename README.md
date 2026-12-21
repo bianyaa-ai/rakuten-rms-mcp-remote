@@ -73,6 +73,16 @@ npm start
 | `contents_create` | **書き込み** |
 | `contents_update` | **書き込み** |
 
+### 複数WIDGETモジュール（パーツ数上限対応）
+
+楽天コンテンツでは、1つのWIDGETモジュール内に登録できるパーツ数が10件を超えると `BE0003 Number of elements exceeds limit` で拒否されます。このホストは `contents_create` / `contents_update` でwidgetIdを表示順に受け取り、最大10件ずつ複数のWIDGETモジュールへ自動分割します。
+
+- 11件以上の新規ページは複数WIDGETモジュールで作成します。
+- 更新時は既存WIDGETモジュールのmoduleIdを保持し、必要なモジュールを追加します。
+- 既存widgetIdの削除は禁止し、すべてのWIDGETモジュールから順序どおりに再取得して照合します。
+- 既存モジュール数を減らす必要がある入力や、空のWIDGETモジュールが必要になる入力は安全のため拒否します。
+- 追加モジュールのRMS側での受理は、実際の非公開ページで検証してから運用します。
+
 ### お知らせ（SHOP_NOTICE）
 
 `contents_widget_validate` / `contents_widget_create` はテキスト形式のお知らせに対応します。

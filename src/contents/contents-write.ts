@@ -1,6 +1,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { groupWidgetIds } from "./module-groups.js";
 
 const LAYOUT_API =
   "https://api.rms.rakuten.co.jp/es/1.0/shop-page/layouts";
@@ -255,6 +256,9 @@ function checkExistingLayouts(
   }
 }
 
+// Split ordered widget IDs into WIDGET modules. Rakuten currently rejects
+// more than 10 widgets inside one module (BE0003).
+
 // ----------------------------------------
 // Read back created layout
 // ----------------------------------------
@@ -317,22 +321,16 @@ async function verifyCreatedLayout(
     );
   }
 
-  const widgetModule =
-    Array.isArray(layout.modules)
-      ? layout.modules.find(
-          (module: any) =>
-            module.type === "WIDGET"
-        )
-      : undefined;
-
-  const returnedWidgetIds =
-    Array.isArray(
-      widgetModule?.details?.widgets
-    )
-      ? widgetModule.details.widgets.map(
-          (widget: any) => widget.widgetId
-        )
-      : null;
+  const widgetModules = Array.isArray(layout.modules)
+    ? layout.modules.filter((module: any) => module.type === "WIDGET")
+    : [];
+  const returnedWidgetIds = widgetModules.length > 0 && widgetModules.every(
+    (module: any) => Array.isArray(module.details?.widgets)
+  )
+    ? widgetModules.flatMap((module: any) =>
+        module.details.widgets.map((widget: any) => widget.widgetId)
+      )
+    : null;
 
   const widgetOrderVerified =
     returnedWidgetIds !== null &&
@@ -428,19 +426,12 @@ async function createPrivateContents(
       },
 
       modules: [
-        {
-          type: "HEADER"
-        },
-        {
+        { type: "HEADER" },
+        ...groupWidgetIds(input.widgetIds).map((widgetIds) => ({
           type: "WIDGET",
-
-          details: {
-            widgetIds: input.widgetIds
-          }
-        },
-        {
-          type: "FOOTER"
-        }
+          details: { widgetIds }
+        })),
+        { type: "FOOTER" }
       ]
     };
 
