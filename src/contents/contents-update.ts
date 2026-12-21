@@ -264,10 +264,15 @@ function getCurrentWidgetIds(
 ): string[] {
 
   const widgetModules = layout.modules.slice(1, -1);
-  if (widgetModules.some((module: any) => !Array.isArray(module.details?.widgets))) {
-    throw new Error("既存パーツ一覧を確認できません");
-  }
-  const widgets = widgetModules.flatMap((module: any) => module.details.widgets);
+  const widgets = widgetModules.flatMap((module: any) => {
+    // RMS may omit details.widgets entirely when the editor has removed all
+    // parts. Treat that specific empty-module shape as an empty list.
+    if (module.details == null || module.details.widgets == null) return [];
+    if (!Array.isArray(module.details.widgets)) {
+      throw new Error("既存パーツ一覧を確認できません");
+    }
+    return module.details.widgets;
+  });
   const ids = widgets.map((widget: any) => widget.widgetId);
 
   if (
