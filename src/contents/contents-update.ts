@@ -244,17 +244,15 @@ function checkPrivateLayout(
     );
   }
 
-  if (!Array.isArray(layout.modules) || layout.modules.length < 3) {
-    throw new Error("モジュール構成が不正です");
+  if (!Array.isArray(layout.modules) || layout.modules.length !== 3) {
+    throw new Error("楽天APIで確認できる標準モジュール構成ではありません");
   }
-  if (layout.modules[0]?.type !== "HEADER" || layout.modules.at(-1)?.type !== "FOOTER") {
-    throw new Error("HEADER / FOOTERモジュールの位置が不正です");
-  }
-  const widgetModules = layout.modules.slice(1, -1);
-  if (widgetModules.length < 1 || widgetModules.some((module: any) => module.type !== "WIDGET")) {
-    throw new Error("HEADERとFOOTERの間にはWIDGETモジュールのみ配置できます");
-  }
-  for (const module of layout.modules) {
+  const expectedTypes = ["HEADER", "WIDGET", "FOOTER"];
+  for (let i = 0; i < 3; i++) {
+    const module = layout.modules[i];
+    if (module.type !== expectedTypes[i]) {
+      throw new Error("楽天APIではWIDGETモジュールを複数配置できません（BE0012）");
+    }
     if (!uuidSchema.safeParse(module.moduleId).success) {
       throw new Error("既存moduleIdを確認できません");
     }
