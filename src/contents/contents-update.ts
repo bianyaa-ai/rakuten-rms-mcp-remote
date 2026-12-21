@@ -243,40 +243,19 @@ function checkPrivateLayout(
     );
   }
 
-  if (
-    !Array.isArray(layout.modules) ||
-    layout.modules.length !== 3
-  ) {
-    throw new Error(
-      "モジュール構成が不正です"
-    );
+  if (!Array.isArray(layout.modules) || layout.modules.length < 3) {
+    throw new Error("モジュール構成が不正です");
   }
-
-  const expectedTypes = [
-    "HEADER",
-    "WIDGET",
-    "FOOTER"
-  ];
-
-  for (let i = 0; i < 3; i++) {
-    const module = layout.modules[i];
-
-    if (
-      module.type !== expectedTypes[i]
-    ) {
-      throw new Error(
-        "既存モジュールの順番が不正です"
-      );
-    }
-
-    if (
-      !uuidSchema.safeParse(
-        module.moduleId
-      ).success
-    ) {
-      throw new Error(
-        "既存moduleIdを確認できません"
-      );
+  if (layout.modules[0]?.type !== "HEADER" || layout.modules.at(-1)?.type !== "FOOTER") {
+    throw new Error("HEADER / FOOTERモジュールの位置が不正です");
+  }
+  const widgetModules = layout.modules.slice(1, -1);
+  if (widgetModules.length < 1 || widgetModules.some((module: any) => module.type !== "WIDGET")) {
+    throw new Error("HEADERとFOOTERの間にはWIDGETモジュールのみ配置できます");
+  }
+  for (const module of layout.modules) {
+    if (!uuidSchema.safeParse(module.moduleId).success) {
+      throw new Error("既存moduleIdを確認できません");
     }
   }
 }
@@ -285,18 +264,12 @@ function getCurrentWidgetIds(
   layout: any
 ): string[] {
 
-  const widgets =
-    layout.modules[1]?.details?.widgets;
-
-  if (!Array.isArray(widgets)) {
-    throw new Error(
-      "既存パーツ一覧を確認できません"
-    );
+  const widgetModules = layout.modules.slice(1, -1);
+  if (widgetModules.some((module: any) => !Array.isArray(module.details?.widgets))) {
+    throw new Error("既存パーツ一覧を確認できません");
   }
-
-  const ids = widgets.map(
-    (widget: any) => widget.widgetId
-  );
+  const widgets = widgetModules.flatMap((module: any) => module.details.widgets);
+  const ids = widgets.map((widget: any) => widget.widgetId);
 
   if (
     ids.some(
@@ -374,10 +347,40 @@ function checkWidgetChanges(
 // Construct full PUT payload
 // ----------------------------------------
 
+function groupWidgetIds(widgetIds: string[], minGroups = 1): string[][] {
+  if (widgetIds.length === 0) throw new Error("widgetIdがありません");
+  const groupCount = Math.max(minGroups, Math.ceil(widgetIds.length / 10));
+  if (groupCount > widgetIds.length) {
+    throw new Error("既存WIDGETモジュール数に対してパーツ数が不足しています。既存モジュールを削除せずに更新できません。");
+  }
+  const groups: string[][] = [];
+  const baseSize = Math.floor(widgetIds.length / groupCount);
+  const remainder = widgetIds.length % groupCount;
+  let offset = 0;
+  for (let i = 0; i < groupCount; i++) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    groups.push(widgetIds.slice(offset, offset + size));
+    offset += size;
+  }
+  if (groups.some(group => group.length < 1 || group.length > 10)) {
+    throw new Error("WIDGETモジュールのパーツ数が不正です");
+  }
+  return groups;
+}
+
 function buildUpdatePayload(
   layout: any,
   widgetIds: string[]
 ) {
+  const existingWidgetModules = layout.modules.slice(1, -1);
+  const groups = groupWidgetIds(widgetIds, existingWidgetModules.length);
+  const widgetModules = groups.map((ids, index) => ({
+    ...(existingWidgetModules[index]?.moduleId
+      ? { moduleId: existingWidgetModules[index].moduleId }
+      : {}),
+    type: "WIDGET",
+    details: { widgetIds: ids }
+  }));
   return {
     type: "CONTENTS",
 
@@ -409,25 +412,9 @@ function buildUpdatePayload(
     },
 
     modules: [
-      {
-        moduleId:
-          layout.modules[0].moduleId,
-        type: "HEADER"
-      },
-      {
-        moduleId:
-          layout.modules[1].moduleId,
-        type: "WIDGET",
-
-        details: {
-          widgetIds
-        }
-      },
-      {
-        moduleId:
-          layout.modules[2].moduleId,
-        type: "FOOTER"
-      }
+      { moduleId: layout.modules[0].moduleId, type: "HEADER" },
+      ...widgetModules,
+      { moduleId: layout.modules.at(-1).moduleId, type: "FOOTER" }
     ]
   };
 }
@@ -704,13 +691,16 @@ async function executeUpdate(
           )
         );
 
+      const updatedWidgetModuleIds = updatedLayout.modules
+        .filter((module: any) => module.type === "WIDGET")
+        .map((module: any) => module.moduleId);
+      const currentWidgetModuleIds = currentLayout.modules
+        .filter((module: any) => module.type === "WIDGET")
+        .map((module: any) => module.moduleId);
       const moduleIdsVerified =
-        updatedLayout.modules.every(
-          (module: any, index: number) =>
-            module.moduleId ===
-            currentLayout.modules[index]
-              .moduleId
-        );
+        updatedLayout.modules[0]?.moduleId === currentLayout.modules[0]?.moduleId &&
+        updatedLayout.modules.at(-1)?.moduleId === currentLayout.modules.at(-1)?.moduleId &&
+        currentWidgetModuleIds.every((id: string) => updatedWidgetModuleIds.includes(id));
 
       const settingsVerified =
         updatedLayout.meta.visibility ===
@@ -743,21 +733,13 @@ async function executeUpdate(
           currentLayout.meta.thumbnail
             ?.imagePath;
 
-      const existingWidgetsPreserved =
-        currentLayout.modules[1]
-          .details.widgets.every(
-            (oldWidget: any) => {
-              const newWidget =
-                updatedLayout.modules[1]
-                  .details.widgets.find(
-                    (widget: any) =>
-                      widget.widgetId ===
-                      oldWidget.widgetId
-                  );
-
-              return Boolean(newWidget);
-            }
-          );
+      const updatedWidgetIds = updatedLayout.modules
+        .filter((module: any) => module.type === "WIDGET")
+        .flatMap((module: any) => module.details.widgets.map((widget: any) => widget.widgetId));
+      const existingWidgetsPreserved = currentLayout.modules
+        .filter((module: any) => module.type === "WIDGET")
+        .flatMap((module: any) => module.details.widgets)
+        .every((oldWidget: any) => updatedWidgetIds.includes(oldWidget.widgetId));
 
       verified =
         widgetOrderVerified &&
