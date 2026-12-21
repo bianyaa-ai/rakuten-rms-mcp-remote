@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
@@ -290,7 +291,7 @@ function getCurrentWidgetIds(
   return ids;
 }
 
-function checkWidgetChanges(
+export function checkWidgetChanges(
   currentIds: string[],
   requestedIds: string[],
   detachWidgetIds: string[] = []
@@ -723,14 +724,18 @@ async function executeUpdate(
           currentLayout.meta.thumbnail
             ?.imagePath;
 
-      const updatedWidgetIds = updatedLayout.modules
+      const updatedWidgets = updatedLayout.modules
         .filter((module: any) => module.type === "WIDGET")
-        .flatMap((module: any) => module.details.widgets.map((widget: any) => widget.widgetId));
+        .flatMap((module: any) => module.details?.widgets ?? []);
+      const updatedWidgetIds: string[] = updatedWidgets.map((widget: any) => widget.widgetId);
       const existingWidgetsPreserved = currentLayout.modules
         .filter((module: any) => module.type === "WIDGET")
         .flatMap((module: any) => module.details?.widgets ?? [])
         .filter((oldWidget: any) => !changes.removedWidgetIds.includes(oldWidget.widgetId))
-        .every((oldWidget: any) => updatedWidgetIds.includes(oldWidget.widgetId));
+        .every((oldWidget: any) => {
+          const found = updatedWidgets.find((widget: any) => widget.widgetId === oldWidget.widgetId);
+          return found !== undefined && isDeepStrictEqual(found, oldWidget);
+        });
       const detachedWidgetsVerified = changes.removedWidgetIds.every(id => !updatedWidgetIds.some((returned: string) => returned.toLowerCase() === id.toLowerCase()));
 
       verified =
