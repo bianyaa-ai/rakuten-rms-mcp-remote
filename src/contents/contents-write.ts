@@ -1,6 +1,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
+import { groupWidgetIds } from "./module-groups.js";
 
 const LAYOUT_API =
   "https://api.rms.rakuten.co.jp/es/1.0/shop-page/layouts";
@@ -257,26 +258,6 @@ function checkExistingLayouts(
 
 // Split ordered widget IDs into WIDGET modules. Rakuten currently rejects
 // more than 10 widgets inside one module (BE0003).
-function groupWidgetIds(widgetIds: string[], minGroups = 1): string[][] {
-  if (widgetIds.length === 0) throw new Error("widgetIdがありません");
-  const groupCount = Math.max(minGroups, Math.ceil(widgetIds.length / 10));
-  if (groupCount > widgetIds.length) {
-    throw new Error("既存WIDGETモジュール数に対してパーツ数が不足しています。既存モジュールを削除せずに更新できません。");
-  }
-  const groups: string[][] = [];
-  const baseSize = Math.floor(widgetIds.length / groupCount);
-  const remainder = widgetIds.length % groupCount;
-  let offset = 0;
-  for (let i = 0; i < groupCount; i++) {
-    const size = baseSize + (i < remainder ? 1 : 0);
-    groups.push(widgetIds.slice(offset, offset + size));
-    offset += size;
-  }
-  if (groups.some(group => group.length < 1 || group.length > 10)) {
-    throw new Error("WIDGETモジュールのパーツ数が不正です");
-  }
-  return groups;
-}
 
 // ----------------------------------------
 // Read back created layout
