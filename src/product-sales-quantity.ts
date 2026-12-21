@@ -3,7 +3,7 @@ import * as z from 'zod/v4';
 import { createApis } from 'rakuten-rms-mcp';
 
 const ACTIVE_PROGRESS = [100, 200, 300, 400, 500, 600, 700];
-const CHUNK_SIZE = 100;
+const CHUNK_SIZE = 100;\nconst CONCURRENCY = 3;
 type AnyRecord = Record<string, any>;
 
 function ymd(date: Date): string {
@@ -62,36 +62,51 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
       let units = 0;
       const matchedOrderNumbers: string[] = [];
 
+      const batches: string[][] = [];
       for (let offset = 0; offset < orderNumbers.length; offset += CHUNK_SIZE) {
-        const batch = orderNumbers.slice(offset, offset + CHUNK_SIZE);
-        const response = await purchaseItem.getOrderItem({ orderNumberList: batch });
-        const orderModels = Array.isArray((response as AnyRecord)?.OrderModelList)
-          ? (response as AnyRecord).OrderModelList as unknown[]
-          : [];
-        fetchedOrders += orderModels.length;
+        batches.push(orderNumbers.slice(offset, offset + CHUNK_SIZE));
+      }
+      let nextBatch = 0;
+      const workers = Array.from({ length: Math.min(CONCURRENCY, batches.length) }, async () => {
+        while (true) {
+          const batchIndex = nextBatch++;
+          if (batchIndex >= batches.length) return;
+          const response = await purchaseItem.getOrderItem({ orderNumberList: batches[batchIndex] }) as AnyRecord;
+          const messages = Array.isArray(response?.MessageModelList) ? response.MessageModelList : [];
+          const errors = messages.filter((m: AnyRecord) => m?.messageType === 'ERROR');
+          if (errors.length) {
+            throw new Error(`RMS getOrderItem failed for batch ${batchIndex + 1}: ${JSON.stringify(errors)}`);
+          }
+          if (!Array.isArray(response?.OrderModelList)) {
+            throw new Error(`RMS getOrderItem returned no OrderModelList for batch ${batchIndex + 1}; aggregation stopped to avoid an incomplete total.`);
+          }
+          const orderModels = response.OrderModelList as unknown[];
+          fetchedOrders += orderModels.length;
 
-        for (const orderModel of orderModels) {
-          if (!isRecord(orderModel)) continue;
-          let orderMatched = false;
-          for (const pkg of Array.isArray(orderModel.PackageModelList) ? orderModel.PackageModelList : []) {
-            if (!isRecord(pkg)) continue;
-            for (const item of Array.isArray(pkg.ItemModelList) ? pkg.ItemModelList : []) {
-              if (!isRecord(item) || item.manageNumber !== manage_number) continue;
-              const quantity = Number(item.units ?? 0);
-              if (!Number.isFinite(quantity) || quantity < 0) {
-                throw new Error('RMS returned an invalid item quantity; aggregation stopped.');
+          for (const orderModel of orderModels) {
+            if (!isRecord(orderModel)) continue;
+            let orderMatched = false;
+            for (const pkg of Array.isArray(orderModel.PackageModelList) ? orderModel.PackageModelList : []) {
+              if (!isRecord(pkg)) continue;
+              for (const item of Array.isArray(pkg.ItemModelList) ? pkg.ItemModelList : []) {
+                if (!isRecord(item) || item.manageNumber !== manage_number) continue;
+                const quantity = Number(item.units ?? 0);
+                if (!Number.isFinite(quantity) || quantity < 0) {
+                  throw new Error('RMS returned an invalid item quantity; aggregation stopped.');
+                }
+                units += quantity;
+                matchedLines += 1;
+                orderMatched = true;
               }
-              units += quantity;
-              matchedLines += 1;
-              orderMatched = true;
+            }
+            if (orderMatched) {
+              matchedOrders += 1;
+              if (typeof orderModel.orderNumber === 'string') matchedOrderNumbers.push(orderModel.orderNumber);
             }
           }
-          if (orderMatched) {
-            matchedOrders += 1;
-            if (typeof orderModel.orderNumber === 'string') matchedOrderNumbers.push(orderModel.orderNumber);
-          }
         }
-      }
+      });
+      await Promise.all(workers);
 
       const result = {
         manage_number,
