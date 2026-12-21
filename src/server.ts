@@ -11,6 +11,7 @@ import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 import { registerRppTools } from './rpp/index.js';
+import { registerProductSalesQuantityTool } from './product-sales-quantity.js';
 
 /**
  * The single McpServer for /mcp: existing RMS tools from the core package
@@ -35,5 +36,6 @@ export function createUnifiedServer() {
   registerBulkTitleTools(server);
   registerBulkPriceTools(server);
   registerPointTools(server);
+  registerProductSalesQuantityTool(server);
   return server;
 }
