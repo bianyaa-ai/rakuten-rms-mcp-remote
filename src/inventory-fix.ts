@@ -43,18 +43,22 @@ export async function resolveInventory(manageNumbers: string[], api: Api) {
   const unique = [...new Set(manageNumbers)];
   const products = new Map<string, Product>();
   const errors = new Map<string, string>();
-  // items.bulk.get returns authoritative items.get-shaped products. Do not search by item URL.
+  // One authoritative bulk request; only missing products in a successful response
+  // may use exact items.get. Any thrown error stops additional RMS calls.
+  let abortReason: string | undefined;
   for (let start = 0; start < unique.length; start += PRODUCT_CHUNK) {
     const chunk = unique.slice(start, start + PRODUCT_CHUNK);
     try {
-      const response = candidates(await api.bulkGetProducts(chunk));
-      for (const entry of response) {
+      const raw = await api.bulkGetProducts(chunk);
+      if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw.results))) {
+        throw new Error('Invalid items bulk response');
+      }
+      for (const entry of candidates(raw)) {
         if (typeof entry.manageNumber === 'string' && chunk.includes(entry.manageNumber)) {
           if (products.has(entry.manageNumber)) errors.set(entry.manageNumber, 'Duplicate item in bulk-get response');
           else products.set(entry.manageNumber, entry);
         }
       }
-      // Missing products are fetched by the exact manage number; no fuzzy search fallback.
       for (const mn of chunk) {
         if (!products.has(mn)) {
           try {
@@ -62,19 +66,19 @@ export async function resolveInventory(manageNumbers: string[], api: Api) {
             const parsed = candidates(single).find(p => p.manageNumber === mn);
             if (parsed) products.set(mn, parsed);
             else errors.set(mn, 'PRODUCT_NOT_FOUND_OR_INVALID');
-          } catch (e) { errors.set(mn, 'ITEM_GET_ERROR: ' + errorMessage(e)); }
+          } catch (e) {
+            abortReason = 'ITEM_GET_ERROR: ' + errorMessage(e);
+            break;
+          }
         }
       }
     } catch (e) {
-      // Bulk failure: one direct items.get per product, no retries.
-      for (const mn of chunk) {
-        try {
-          const parsed = candidates(await api.getProduct(mn)).find(p => p.manageNumber === mn);
-          if (parsed) products.set(mn, parsed);
-          else errors.set(mn, 'PRODUCT_NOT_FOUND_OR_INVALID');
-        } catch (cause) { errors.set(mn, 'ITEM_GET_ERROR: ' + errorMessage(cause)); }
-      }
+      abortReason = 'BULK_PRODUCT_ERROR: ' + errorMessage(e);
     }
+    if (abortReason) break;
+  }
+  if (abortReason) {
+    for (const mn of unique) errors.set(mn, abortReason);
   }
   const expected: Pair[] = [];
   const output = new Map<string, Row>();
@@ -86,8 +90,13 @@ export async function resolveInventory(manageNumbers: string[], api: Api) {
     if (!keys.length) { output.set(mn + '\0-', issueRow(mn, '-', 'VARIANTS_MISSING_OR_INVALID')); continue; }
     for (const variantId of keys) expected.push({ manageNumber: mn, variantId });
   }
+  let inventoryAbort: string | undefined;
   for (let start = 0; start < expected.length; start += INVENTORY_CHUNK) {
     const batch = expected.slice(start, start + INVENTORY_CHUNK);
+    if (inventoryAbort) {
+      for (const p of batch) output.set(p.manageNumber + '\0' + p.variantId, issueRow(p.manageNumber, p.variantId, inventoryAbort));
+      continue;
+    }
     try {
       const found = normalizeInventory(await api.bulkGetInventory(batch));
       const allowed = new Set(batch.map(p => p.manageNumber + '\0' + p.variantId));
@@ -116,7 +125,8 @@ export async function resolveInventory(manageNumbers: string[], api: Api) {
       }
     } catch (e) {
       // Do not interpret a failed inventory call as out of stock; no automatic retry.
-      for (const p of batch) output.set(p.manageNumber + '\0' + p.variantId, issueRow(p.manageNumber, p.variantId, 'BULK_INVENTORY_ERROR: ' + errorMessage(e)));
+      inventoryAbort = 'BULK_INVENTORY_ERROR: ' + errorMessage(e);
+      for (const p of batch) output.set(p.manageNumber + '\0' + p.variantId, issueRow(p.manageNumber, p.variantId, inventoryAbort));
     }
   }
   const rows = unique.flatMap(mn => {
@@ -144,6 +154,16 @@ function markdown(rows: Row[], summary: Record<string, unknown>): string {
     'summary: ' + JSON.stringify(summary)
   ].join('\n');
 }
+// The pinned upstream exports createApis, not RmsClient. Construct a dedicated
+// instance of that client's class so this read-only tool has exactly one attempt.
+// Other RMS tools keep their existing retry policy.
+export function createInventoryApis() {
+  const { client } = createApis();
+  const Client = client.constructor as new (
+    config: typeof client.config, options: { retryAttempts: number }
+  ) => typeof client;
+  return createApis(new Client(client.config, { retryAttempts: 1 }));
+}
 export function registerInventoryFixTools(server: McpServer): void {
   const registry = (server as unknown as { _registeredTools: Record<string, { update: (o: { callback: (...args: any[]) => unknown; description?: string }) => void }> })._registeredTools;
   const registered = registry?.rms_get_inventory;
@@ -151,8 +171,8 @@ export function registerInventoryFixTools(server: McpServer): void {
   registered.update({
     description: '指定した商品管理番号からitems.bulk.get / items.getのvariantsキーを完全一致で取得し、SKU在庫を一括照会する。複数SKU対応。欠品（quantity=0）と取得エラー（null）を区別。読み取り専用。',
     callback: async ({ item_urls }: { item_urls: string[] }) => {
-      const { item, inventory } = createApis();
       try {
+        const { item, inventory } = createInventoryApis();
         const data = await resolveInventory(item_urls, {
           bulkGetProducts: numbers => item.bulkGet(numbers),
           getProduct: number => item.get(number),
