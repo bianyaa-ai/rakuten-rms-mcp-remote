@@ -120,6 +120,7 @@ export async function resolveInventory(manageNumbers: string[], api: Api) {
     }
   }
   const rows = unique.flatMap(mn => {
+    if (errors.has(mn)) return [output.get(mn + '\0-') ?? issueRow(mn, '-', errors.get(mn)!)];
     const product = products.get(mn);
     const keys = product ? variants(product, mn) : [];
     return keys.length ? keys.map(k => output.get(mn + '\0' + k)!) : [output.get(mn + '\0-') ?? issueRow(mn, '-', 'UNKNOWN_ERROR')];
