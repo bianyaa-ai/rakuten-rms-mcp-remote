@@ -3,7 +3,7 @@ import { resolveInventory } from '../src/inventory-fix.js';
 const product = (manageNumber: string, ids: string[]) => ({manageNumber, variants:Object.fromEntries(ids.map(k=>[k,{}]))});
 const mock = (products: unknown[], quantities: Record<string, number>, fail=false) => ({
  bulkGetProducts: vi.fn(async()=>({results:products})),
- getProduct: vi.fn(async()=>{throw new Error('unexpected fallback')}),
+ getProduct: vi.fn(async(_mn: string): Promise<unknown> => {throw new Error('unexpected fallback')}),
  bulkGetInventory: vi.fn(async(pairs: Array<{manageNumber:string;variantId:string}>)=>{
    if(fail) throw new Error('503 upstream');
    return {inventories:pairs.map(p=>({ ...p,quantity:quantities[p.manageNumber+'/'+p.variantId] }))};
