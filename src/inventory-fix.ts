@@ -1,0 +1,166 @@
+import type { McpServer } from '@modelcontextprotocol/server';
+import * as z from 'zod/v4';
+import { createApis } from 'rakuten-rms-mcp';
+
+type Row = { manageNumber: string; variantId: string; quantity: number | null; updated: string | null; status: 'IN_STOCK' | 'OUT_OF_STOCK' | 'ERROR'; error?: string };
+type Pair = { manageNumber: string; variantId: string };
+type Product = { manageNumber?: unknown; variants?: unknown };
+type Api = {
+  bulkGetProducts: (numbers: string[]) => Promise<unknown>;
+  getProduct: (number: string) => Promise<unknown>;
+  bulkGetInventory: (pairs: Pair[]) => Promise<unknown>;
+};
+const PRODUCT_CHUNK = 100;
+const INVENTORY_CHUNK = 100;
+const MAX_PRODUCTS = 100;
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const errorMessage = (e: unknown) => e instanceof Error ? e.message.slice(0, 220) : String(e).slice(0, 220);
+function validQty(x: unknown): x is number { return typeof x === 'number' && Number.isSafeInteger(x) && x >= 0; }
+function candidates(raw: unknown): Product[] {
+  if (Array.isArray(raw)) return raw.filter(isObject);
+  if (!isObject(raw)) return [];
+  if (Array.isArray(raw.results)) return raw.results.filter(isObject).map(p => isObject(p.item) ? p.item : p);
+  return [raw];
+}
+function variants(product: Product, expected: string): string[] {
+  if (product.manageNumber !== expected || !isObject(product.variants)) return [];
+  const keys = Object.keys(product.variants);
+  if (!keys.length || keys.some(k => !k.trim())) return [];
+  return keys;
+}
+function normalizeInventory(raw: unknown): unknown[] {
+  if (isObject(raw) && Array.isArray(raw.inventories)) return raw.inventories;
+  if (Array.isArray(raw)) return raw;
+  throw new Error('Invalid inventories bulk response');
+}
+function issueRow(mn: string, variant: string, error: string): Row {
+  return { manageNumber: mn, variantId: variant, quantity: null, updated: null, status: 'ERROR', error };
+}
+export async function resolveInventory(manageNumbers: string[], api: Api) {
+  if (!manageNumbers.length || manageNumbers.length > MAX_PRODUCTS || manageNumbers.some(n => !n || !n.trim())) {
+    throw new Error('Supply 1-100 nonempty manage numbers.');
+  }
+  const unique = [...new Set(manageNumbers)];
+  const products = new Map<string, Product>();
+  const errors = new Map<string, string>();
+  // items.bulk.get returns authoritative items.get-shaped products. Do not search by item URL.
+  for (let start = 0; start < unique.length; start += PRODUCT_CHUNK) {
+    const chunk = unique.slice(start, start + PRODUCT_CHUNK);
+    try {
+      const response = candidates(await api.bulkGetProducts(chunk));
+      for (const entry of response) {
+        if (typeof entry.manageNumber === 'string' && chunk.includes(entry.manageNumber)) {
+          if (products.has(entry.manageNumber)) errors.set(entry.manageNumber, 'Duplicate item in bulk-get response');
+          else products.set(entry.manageNumber, entry);
+        }
+      }
+      // Missing products are fetched by the exact manage number; no fuzzy search fallback.
+      for (const mn of chunk) {
+        if (!products.has(mn)) {
+          try {
+            const single = await api.getProduct(mn);
+            const parsed = candidates(single).find(p => p.manageNumber === mn);
+            if (parsed) products.set(mn, parsed);
+            else errors.set(mn, 'PRODUCT_NOT_FOUND_OR_INVALID');
+          } catch (e) { errors.set(mn, 'ITEM_GET_ERROR: ' + errorMessage(e)); }
+        }
+      }
+    } catch (e) {
+      // Bulk failure: one direct items.get per product, no retries.
+      for (const mn of chunk) {
+        try {
+          const parsed = candidates(await api.getProduct(mn)).find(p => p.manageNumber === mn);
+          if (parsed) products.set(mn, parsed);
+          else errors.set(mn, 'PRODUCT_NOT_FOUND_OR_INVALID');
+        } catch (cause) { errors.set(mn, 'ITEM_GET_ERROR: ' + errorMessage(cause)); }
+      }
+    }
+  }
+  const expected: Pair[] = [];
+  const output = new Map<string, Row>();
+  for (const mn of unique) {
+    if (errors.has(mn)) { output.set(mn + '\0-', issueRow(mn, '-', errors.get(mn)!)); continue; }
+    const product = products.get(mn);
+    if (!product) { output.set(mn + '\0-', issueRow(mn, '-', 'PRODUCT_NOT_FOUND')); continue; }
+    const keys = variants(product, mn);
+    if (!keys.length) { output.set(mn + '\0-', issueRow(mn, '-', 'VARIANTS_MISSING_OR_INVALID')); continue; }
+    for (const variantId of keys) expected.push({ manageNumber: mn, variantId });
+  }
+  for (let start = 0; start < expected.length; start += INVENTORY_CHUNK) {
+    const batch = expected.slice(start, start + INVENTORY_CHUNK);
+    try {
+      const found = normalizeInventory(await api.bulkGetInventory(batch));
+      const allowed = new Set(batch.map(p => p.manageNumber + '\0' + p.variantId));
+      const seen = new Set<string>();
+      for (const entry of found) {
+        if (!isObject(entry) || typeof entry.manageNumber !== 'string' || typeof entry.variantId !== 'string') continue;
+        const key = entry.manageNumber + '\0' + entry.variantId;
+        if (!allowed.has(key) || seen.has(key)) {
+          if (allowed.has(key)) output.set(key, issueRow(entry.manageNumber, entry.variantId, 'DUPLICATE_INVENTORY_RESPONSE'));
+          continue;
+        }
+        seen.add(key);
+        if (!validQty(entry.quantity)) {
+          output.set(key, issueRow(entry.manageNumber, entry.variantId, 'INVALID_OR_MISSING_QUANTITY'));
+          continue;
+        }
+        output.set(key, {
+          manageNumber: entry.manageNumber, variantId: entry.variantId, quantity: entry.quantity,
+          updated: typeof entry.updated === 'string' ? entry.updated : null,
+          status: entry.quantity === 0 ? 'OUT_OF_STOCK' : 'IN_STOCK'
+        });
+      }
+      for (const p of batch) {
+        const key = p.manageNumber + '\0' + p.variantId;
+        if (!output.has(key)) output.set(key, issueRow(p.manageNumber, p.variantId, 'INVENTORY_NOT_RETURNED'));
+      }
+    } catch (e) {
+      // Do not interpret a failed inventory call as out of stock; no automatic retry.
+      for (const p of batch) output.set(p.manageNumber + '\0' + p.variantId, issueRow(p.manageNumber, p.variantId, 'BULK_INVENTORY_ERROR: ' + errorMessage(e)));
+    }
+  }
+  const rows = unique.flatMap(mn => {
+    const product = products.get(mn);
+    const keys = product ? variants(product, mn) : [];
+    return keys.length ? keys.map(k => output.get(mn + '\0' + k)!) : [output.get(mn + '\0-') ?? issueRow(mn, '-', 'UNKNOWN_ERROR')];
+  });
+  return { rows, summary: {
+    requestedProducts: unique.length, skuCount: expected.length,
+    inStock: rows.filter(r => r.status === 'IN_STOCK').length,
+    outOfStock: rows.filter(r => r.status === 'OUT_OF_STOCK').length,
+    errors: rows.filter(r => r.status === 'ERROR').length,
+    complete: rows.every(r => r.status !== 'ERROR'),
+  }};
+}
+function displayCell(x: unknown): string { return String(x ?? '-').replace(/[\r\n|]/g, ' ').slice(0, 220); }
+function markdown(rows: Row[], summary: Record<string, unknown>): string {
+  return [
+    '# 在庫情報',
+    '| manageNumber | variantId | quantity | updated | status | error |',
+    '|---|---|---:|---|---|---|',
+    ...rows.map(r => '| ' + [r.manageNumber, r.variantId, r.quantity ?? '-', r.updated?.slice(0, 16) ?? '-', r.status, r.error ?? '-'].map(displayCell).join(' | ') + ' |'),
+    '',
+    'summary: ' + JSON.stringify(summary)
+  ].join('\n');
+}
+export function registerInventoryFixTools(server: McpServer): void {
+  const registry = (server as unknown as { _registeredTools: Record<string, { update: (o: { callback: (...args: any[]) => unknown; description?: string }) => void }> })._registeredTools;
+  const registered = registry?.rms_get_inventory;
+  if (!registered) throw new Error('Existing rms_get_inventory not registered; refusing to start.');
+  registered.update({
+    description: '指定した商品管理番号からitems.bulk.get / items.getのvariantsキーを完全一致で取得し、SKU在庫を一括照会する。複数SKU対応。欠品（quantity=0）と取得エラー（null）を区別。読み取り専用。',
+    callback: async ({ item_urls }: { item_urls: string[] }) => {
+      const { item, inventory } = createApis();
+      try {
+        const data = await resolveInventory(item_urls, {
+          bulkGetProducts: numbers => item.bulkGet(numbers),
+          getProduct: number => item.get(number),
+          bulkGetInventory: pairs => inventory.bulkGet(pairs),
+        });
+        return { content: [{ type: 'text' as const, text: markdown(data.rows, data.summary) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text' as const, text: '在庫取得エラー: ' + errorMessage(e) }] };
+      }
+    }
+  });
+}
