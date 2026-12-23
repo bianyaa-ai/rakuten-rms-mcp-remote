@@ -1,17 +1,18 @@
-/** Fail-closed policy for the future authenticated read-only MCP endpoint.
- * Never use client-supplied scopes to select this policy.
- * The caller must apply this guard before dispatch, on every request.
+/** Fail-closed KIMI policy. This module is NOT an authentication boundary on its own.
+ * Apply to the authenticated read-only MCP resource before dispatch.
+ * Allowlist entries must be independently audited for customer-data leakage.
  */
 const allowed = new Set([
   'rms_health',
   'rms_daily_sales',
   'rms_product_ranking',
-  'rms_get_product_sales_quantity',
   'rms_search_products',
   'rms_get_inventory',
   'rms_bulk_get_inventory',
 ]);
 
+// rms_get_product_sales_quantity deliberately excluded: it calls the order API
+// and its single-product result includes matched_order_numbers.
 export function isReadonlyTool(name: unknown): name is string {
   return typeof name === 'string' && allowed.has(name);
 }
@@ -20,7 +21,7 @@ export function filterReadonlyTools<T extends { name: string }>(tools: readonly 
   return tools.filter(tool => isReadonlyTool(tool.name));
 }
 
-/** Throws before dispatch for unknown, malformed or non-allowlisted calls. */
+/** Validate exact server-recognized tool name, not a client-provided scope. */
 export function assertReadonlyToolCall(params: unknown): void {
   if (typeof params !== 'object' || params === null || Array.isArray(params)
       || !Object.hasOwn(params, 'name')
@@ -29,7 +30,6 @@ export function assertReadonlyToolCall(params: unknown): void {
   }
 }
 
-/** Server-side dispatch wrapper; authorization precedes handler invocation. */
 export async function dispatchReadonlyTool<T>(
   params: unknown,
   dispatch: (params: unknown) => T | Promise<T>,
