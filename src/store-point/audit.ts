@@ -35,9 +35,9 @@ export function auditPointSnapshot(input:AuditInput,now=Date.now()){
  const complete=fresh&&input.completeOwnCampaigns&&records.every(c=>c.state!=='unknown');
  const registered=records.filter(c=>c.state==='registered'&&'startAt' in c);
  const active=registered.filter(c=>Date.parse(c.startAt!)<=observed&&observed<=Date.parse(c.endAt!));
- const upcoming=registered.filter(c=>Date.parse(c.startAt!)>observed).map(c=>({id:c.id,name:c.name,multiplier:c.multiplier,startAt:c.startAt,endAt:c.endAt}));
+ const upcoming=(fresh?registered:[]).filter(c=>Date.parse(c.startAt!)>observed).map(c=>({id:c.id,name:c.name,multiplier:c.multiplier,startAt:c.startAt,endAt:c.endAt}));
  const overlaps:{first:string;second:string}[]=[];
- for(let i=0;i<registered.length;i++)for(let k=i+1;k<registered.length;k++){
+ for(let i=0;fresh&&i<registered.length;i++)for(let k=i+1;k<registered.length;k++){
   const a=registered[i],b=registered[k];
   if(Date.parse(a.startAt!)<=Date.parse(b.endAt!)&&Date.parse(b.startAt!)<=Date.parse(a.endAt!))overlaps.push({first:a.id,second:b.id});
  }
@@ -53,7 +53,7 @@ export function auditPointSnapshot(input:AuditInput,now=Date.now()){
   // Only a leading promotional label that explicitly advertises one store-wide point multiplier.
   const prefix=t.title.normalize('NFKC').match(/^[【\[]([^\]】]{1,100})[】\]]/)?.[1]??'';
   const rates=[...prefix.matchAll(/(?:P|ポイント)\s*(\d{1,2})\s*倍/gi)].map(m=>Number(m[1]));
-  const ambiguous=/最大|対象|限定商品|商品別|エントリー/.test(prefix)||rates.length!==1;
+  const ambiguous=/最大|対象|限定商品|商品別|エントリー|抽選|還元|アップ|会員|条件/.test(prefix)||rates.length!==1||!/(?:本日|全品|店内全品|店舗)/.test(prefix);
   const status=current.multiplier===null||ambiguous?'unknown':rates[0]===current.multiplier?'matched':'mismatch';
   return {item:t.item,advertisedMultiplier:ambiguous?null:rates[0],status};
  });
