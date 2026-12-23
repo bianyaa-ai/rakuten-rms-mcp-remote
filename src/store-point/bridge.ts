@@ -10,8 +10,8 @@ type Result=z.infer<typeof resultSchema>;
 type Job={id:string;query:Query;claimed:boolean;expiresAt:number;resolve:(r:Result)=>void};
 let job:Job|undefined, lastPoll:number|undefined, lastResult:number|undefined;
 const fail=(message:string):Result=>({ok:false,message});
-const enabled=()=>process.env.POINT_READ_ENABLED==='1' && (process.env.POINT_BRIDGE_TOKEN?.length??0)>=32 && Boolean(process.env.POINT_SHOP);
-export function pointHealth(){return {enabled:enabled(),writeEnabled:false,workerLastPollAt:lastPoll?new Date(lastPoll).toISOString():null,workerOnline:enabled()&&!!lastPoll&&Date.now()-lastPoll<30000,lastResultAt:lastResult?new Date(lastResult).toISOString():null,busy:!!job};}
+const enabled=()=>process.env.POINT_READ_APPROVED==='1' && process.env.POINT_READ_ENABLED==='1' && (process.env.POINT_BRIDGE_TOKEN?.length??0)>=32 && Boolean(process.env.POINT_SHOP);
+export function pointHealth(){return {enabled:enabled(),approvalConfigured:process.env.POINT_READ_APPROVED==='1',readFlag:process.env.POINT_READ_ENABLED==='1',bridgeTokenConfigured:(process.env.POINT_BRIDGE_TOKEN?.length??0)>=32,shopConfigured:Boolean(process.env.POINT_SHOP),rmsSessionVerified:false,writeEnabled:false,workerLastPollAt:lastPoll?new Date(lastPoll).toISOString():null,workerOnline:enabled()&&!!lastPoll&&Date.now()-lastPoll<30000,lastResultAt:lastResult?new Date(lastResult).toISOString():null,busy:!!job};}
 export async function requestPointRead(query:Query):Promise<Result>{
  if(!enabled()||job) return fail('ポイント参照未有効化または実行中');
  if(!lastPoll||Date.now()-lastPoll>=30000) return fail('ポイント専用Worker未接続。既存RPPとは独立しています。');
