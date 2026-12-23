@@ -67,7 +67,7 @@ export async function pointRead(context:BrowserContext,shop:string,query:{kind:'
  finally{await page.close().catch(()=>{});}
 }
 export async function runPointReadWorker(context:BrowserContext,base:string,token:string,shop:string){
- if(process.env.POINT_READ_ENABLED!=='1')return;
+ if(process.env.POINT_READ_APPROVED!=='1'||process.env.POINT_READ_ENABLED!=='1')return;
  const post=(path:string,body:unknown)=>fetch(base+'/store-point/worker/'+path,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
  // Independently poll without blocking existing RPP worker; no writes to RMS.
  for(;;){
