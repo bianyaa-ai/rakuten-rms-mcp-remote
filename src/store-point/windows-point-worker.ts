@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import {createInterface} from 'node:readline/promises';
 import {runPointReadWorker} from './windows-read.js';
 const base=process.env.POINT_BRIDGE_URL,token=process.env.POINT_BRIDGE_TOKEN,shop=process.env.POINT_SHOP;
-if(process.env.POINT_READ_ENABLED!=='1'||!base||!token||token.length<32||!shop||!base.startsWith('https://'))throw new Error('ポイント専用Worker未設定');
+if(process.env.POINT_READ_APPROVED!=='1'||process.env.POINT_READ_ENABLED!=='1'||!base||!token||token.length<32||!shop||!base.startsWith('https://'))throw new Error('ポイント専用Worker未設定');
 if(new URL(base).pathname!=='/'||new URL(base).search||new URL(base).hash)throw new Error('POINT_BRIDGE_URL must be HTTPS origin');
 const browser=await chromium.launch({channel:'chrome',headless:false});
 try{
