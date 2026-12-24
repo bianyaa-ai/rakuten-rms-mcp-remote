@@ -1,4 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { closeSync, fsyncSync, openSync } from "node:fs";
+import { join } from "node:path";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 
 export const RPP_IMPORT_CLIENT = "rpp-windows-import";
@@ -33,10 +35,25 @@ export function validImportRequest(challenge: string, resource: string) {
     issuedChallenge !== challenge);
 }
 
-export function issueImportToken(challenge: string, resource: string) {
+export function issueImportToken(challenge: string, resource: string, approvalRoot = "/data") {
   const approval = importApproval();
   if (!approval || !validImportRequest(challenge, resource)) return null;
+  // The existing persistent volume holds only an empty consumption marker.
+  // Claim before issuing the token, including when requests reach separate processes.
+  try {
+    const marker = openSync(join(approvalRoot, ".rpp-import-consumed-" + approval.challenge), "wx", 0o600);
+    try { fsyncSync(marker); }
+    finally { closeSync(marker); }
+    if (process.platform !== "win32") {
+      const dir = openSync(approvalRoot, "r");
+      try { fsyncSync(dir); }
+      finally { closeSync(dir); }
+    }
+  } catch {
+    return null;
+  }
   const expiresAt = Math.min(approval.expiresAt, Date.now() + 10 * 60_000);
+  if (expiresAt <= Date.now()) return null;
   issuedChallenge = challenge;
   credential = { token: randomBytes(32).toString("base64url"), approval, expiresAt };
   return { access_token: credential.token, token_type: "Bearer",

@@ -16,6 +16,7 @@ const shop = "test-store";
 const resource = origin + "/mcp";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   resetOAuthStoreForTests();
   vi.unstubAllEnvs();
 });
@@ -84,16 +85,21 @@ it("requires a server-approved PKCE proof, isolates tools and saves only the pre
     vi.stubEnv("RPP_IMPORT_APPROVAL", "");
     expect((await authorize()).status).toBe(403);
     vi.stubEnv("RPP_IMPORT_APPROVAL", JSON.stringify(approval));
-    const html = await (await authorize()).text();
-    const stateToken = /name="state_token" value="([^"]+)"/.exec(html)?.[1];
-    expect(stateToken).toBeTruthy();
-    const consent = await post("/oauth/authorize", { state_token: stateToken!, passcode });
-    const code = new URL(consent.headers.get("location")!).searchParams.get("code")!;
-    const fields = { grant_type: "authorization_code", code, client_id: RPP_IMPORT_CLIENT, redirect_uri: RPP_IMPORT_CALLBACK, resource };
+    const authorizeCode = async () => {
+      const html = await (await authorize()).text();
+      const stateToken = /name="state_token" value="([^"]+)"/.exec(html)?.[1];
+      expect(stateToken).toBeTruthy();
+      const consent = await post("/oauth/authorize", { state_token: stateToken!, passcode });
+      return new URL(consent.headers.get("location")!).searchParams.get("code")!;
+    };
+    const fields = { grant_type: "authorization_code", code: await authorizeCode(),
+      client_id: RPP_IMPORT_CLIENT, redirect_uri: RPP_IMPORT_CALLBACK, resource };
+    const otherCode = await authorizeCode();
     expect((await post("/oauth/token", { ...fields, code_verifier: "a".repeat(43) })).status).toBe(400);
-    const issued = await post("/oauth/token", { ...fields, code_verifier: verifier });
-    expect(issued.status).toBe(200);
-    const { access_token: token } = await issued.json();
+    const exchanges = await Promise.all([fields.code,otherCode].map(code =>
+      post("/oauth/token",{...fields,code,code_verifier:verifier})));
+    expect(exchanges.map(response=>response.status).sort()).toEqual([200,400]);
+    const { access_token: token } = await exchanges.find(response=>response.status===200)!.json();
     expect((await post("/oauth/token", { ...fields, code_verifier: verifier })).status).toBe(400);
     expect((await authorize()).status).toBe(403);
     const list = await json(await rpc(token, "tools/list"));
@@ -109,24 +115,44 @@ it("requires a server-approved PKCE proof, isolates tools and saves only the pre
     const previewTool = "rpp_snapshot_import_preview", importTool = "rpp_snapshot_import";
     for (const invalid of [{...input,shop:"other-store"},{...input,files:{}}])
       expect(await tool(previewTool,{payload:JSON.stringify(invalid)})).toMatchObject({ok:false});
-    const preview = await tool(previewTool,{payload});
+    const [preview, parallelPreview] = await Promise.all([
+      tool(previewTool,{payload}),tool(previewTool,{payload})
+    ]);
+    expect(parallelPreview.previewId).toBe(preview.previewId);
     expect(preview).toMatchObject({ok:true,duplicate:false,metadata:{snapshotId:expected.id,
       files:[{rows:1},{rows:1},{rows:2001},{rows:1},{rows:0}]}});
-    expect(await readdir(root)).toEqual([]);
+    expect((await readdir(root)).filter(name=>name.endsWith(".json"))).toEqual([]);
     const commit = {payload,previewId:preview.previewId,confirmImport:true};
     expect(await json(await call(token,importTool,{...commit,confirmImport:false})))
       .toMatchObject({result:{isError:true}});
     const modified = capture();
     modified.files.item_report.csvText += "\n";
     expect(await tool(importTool,{...commit,payload:JSON.stringify(modified)})).toMatchObject({ok:false,reason:"preview_mismatch"});
-    expect(await readdir(root)).toEqual([]);
-    // Simulate a lost response after the request reached storage and a manual retry.
-    await call(token,importTool,commit).then(response=>response.arrayBuffer());
-    expect(await tool(importTool,commit)).toMatchObject({ok:true,duplicate:true,id:expected.id});
-    expect(await readdir(root)).toEqual([expected.id+".json"]);
+    expect((await readdir(root)).filter(name=>name.endsWith(".json"))).toEqual([]);
+    const clock = vi.spyOn(Date,"now").mockReturnValue(Date.now()+301_000);
+    expect(await tool(importTool,commit)).toMatchObject({ok:false,reason:"preview_required"});
+    const refreshed = await tool(previewTool,{payload});
+    expect(refreshed.previewId).not.toBe(commit.previewId);
+    const confirmed = {...commit,previewId:refreshed.previewId};
+    // Two confirmed requests race; then a retry with an uncertain earlier
+    // acknowledgement must still resolve to the single published snapshot.
+    const results = await Promise.all([tool(importTool,confirmed),tool(importTool,confirmed)]);
+    expect(results.filter(r=>r.ok&&!r.duplicate)).toHaveLength(1);
+    expect(results.every(r=>r.ok||r.reason==="busy")).toBe(true);
+    expect(await tool(importTool,confirmed)).toMatchObject({ok:true,duplicate:true,id:expected.id});
+    expect((await readdir(root)).filter(name=>name.endsWith(".json"))).toEqual([expected.id+".json"]);
     expect(await tool(previewTool,{payload})).toMatchObject({ok:true,duplicate:true});
-    vi.stubEnv("RPP_IMPORT_APPROVAL", "");
+    clock.mockRestore();
+    const expiredClock = vi.spyOn(Date,"now").mockReturnValue(Date.parse(approval.expiresAt)+1_000);
     expect((await call(token,previewTool,{payload:"{}"})).status).toBe(401);
+    expiredClock.mockRestore();
+
+    // Simulate losing in-memory OAuth state on restart while retaining /data.
+    resetOAuthStoreForTests();
+    expect((await call(token,previewTool,{payload:"{}"})).status).toBe(401);
+    const restartCode = await authorizeCode();
+    expect((await post("/oauth/token",{...fields,code:restartCode,code_verifier:verifier})).status).toBe(400);
+    expect((await readdir(root)).filter(name=>name.endsWith(".json"))).toEqual([expected.id+".json"]);
   } finally {
     server.close();
     await rm(root,{recursive:true,force:true});

@@ -402,7 +402,7 @@ export function authorizePost(req: Request, res: Response): void {
   res.redirect(302, url.toString());
 }
 
-export function tokenEndpoint(req: Request, res: Response): void {
+export function tokenEndpoint(req: Request, res: Response, importApprovalRoot?: string): void {
   const grantType = String(req.body?.grant_type ?? '');
   if (grantType !== 'authorization_code') {
     res.status(400).json({ error: 'unsupported_grant_type' });
@@ -434,7 +434,7 @@ export function tokenEndpoint(req: Request, res: Response): void {
       res.status(400).json({ error: 'invalid_target' });
       return;
     }
-    const token = issueImportToken(ac.code_challenge, ac.importResource);
+    const token = issueImportToken(ac.code_challenge, ac.importResource, importApprovalRoot);
     res.setHeader('Cache-Control', 'no-store');
     res.status(token ? 200 : 400).json(token ?? { error: 'invalid_grant' });
     return;

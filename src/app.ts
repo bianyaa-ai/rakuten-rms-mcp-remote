@@ -110,7 +110,7 @@ export function buildApp(importConfig?: () => SnapshotConfig | null) {
   app.post('/oauth/register', registerClient);
   app.get('/oauth/authorize', authorizeGet);
   app.post('/oauth/authorize', authorizePost);
-  app.post('/oauth/token', tokenEndpoint);
+  app.post('/oauth/token', (req, res) => tokenEndpoint(req, res, importConfig?.()?.root));
 
   mountSnapshotIngest(app);
   mountRppDashboard(app);

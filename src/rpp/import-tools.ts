@@ -58,8 +58,14 @@ export function createRppImportServer(getConfig = snapshotConfig) {
         audit("preview", decision.reason, grant.snapshotId);
         return failure(decision.reason);
       }
-      preview = { id: randomUUID(), owner: grant.owner, snapshotId: data.prepared.id,
-        expiresAt: Date.now() + PREVIEW_LIFETIME_MS };
+      if (!authorize(ctx.http?.authInfo, getConfig())) return failure("insufficient_scope");
+      const now = Date.now();
+      // Concurrent previews of the identical batch reuse a receipt, so one
+      // operator's preview cannot invalidate another in-flight read.
+      if (preview?.owner !== grant.owner || preview.snapshotId !== data.prepared.id || preview.expiresAt <= now) {
+        preview = { id: randomUUID(), owner: grant.owner, snapshotId: data.prepared.id,
+          expiresAt: now + PREVIEW_LIFETIME_MS };
+      }
       audit("preview", "validated", grant.snapshotId);
       return response({ ok: true, previewId: preview.id, duplicate: decision?.duplicate ?? false, capacity,
         metadata: snapshotMeta(data.prepared) }, true);
@@ -86,7 +92,8 @@ export function createRppImportServer(getConfig = snapshotConfig) {
       return failure("preview_mismatch");
     }
     try {
-      const result = await ingestSnapshot(grant.config, data.input);
+      const result = await ingestSnapshot(grant.config, data.input, new Date(), () =>
+        Boolean(authorize(ctx.http?.authInfo, getConfig())) && receipt.expiresAt > Date.now());
       if (!result.ok) {
         audit("commit", result.reason, grant.snapshotId);
         return failure(result.reason);

@@ -12,13 +12,15 @@ export function validIngestToken(auth:string|undefined, token:string|undefined):
 // Only one writer per process. Deployment is limited to one replica.
 // Never mount this endpoint on a multi-replica deployment without a shared lock.
 let writing=false;
-export async function ingestSnapshot(config:SnapshotConfig,input:SnapshotInput,now=new Date()) {
+export async function ingestSnapshot(config:SnapshotConfig,input:SnapshotInput,now=new Date(), mayPersist: () => boolean = () => true) {
   if(writing) return {ok:false as const,reason:"busy"};
   writing=true;
   try {
     const prepared=prepareSnapshot(input,config.shop,now);
     const { decision } = await snapshotAdmission(config, prepared, now);
     if (decision) return decision;
+    // The OAuth preview or grant can expire while the catalogue is read.
+    if (!mayPersist()) return {ok:false as const,reason:"approval_expired"};
     const saved=await persistSnapshot(config.root,input,config.shop,now);
     return {ok:true as const,id:saved.id,duplicate:false};
   } finally {writing=false;}
