@@ -37,7 +37,7 @@ export function validateAggregate(value: unknown, definition: string, now: numbe
   }
   return { source: 'rakuten-rms', shop: 'IWISS TOOLS', timezone: 'Asia/Tokyo', definitionId: definition, fetchedAt: new Date(stamp).toISOString(), rows: dates.map(d => seen.get(d)!) };
 }
-async function readAggregateFile(path: string): Promise<unknown> {
+export async function readAggregateFile(path: string): Promise<unknown> {
   const f = await open(path, 'r');
   try {
     const stat = await f.stat();

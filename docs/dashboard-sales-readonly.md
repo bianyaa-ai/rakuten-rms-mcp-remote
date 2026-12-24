@@ -16,3 +16,10 @@ DASHBOARD_SALES_ENABLED=true / DASHBOARD_SALES_TOKEN_SHA256 / DASHBOARD_SALES_DE
 
 ## 検証
 Linux Node22.16.0 / TypeScript5.8.3、該当モジュール単独のstrictコンパイル成功、Nodeテスト19/19合格（実ループバックHTTP、認証、入力検証、キャッシュ、保存と排他）。再現は依存導入済みの隔離環境で npm run build 後 node --test tests/dashboard-sales.node.mjs。Expressアプリ全体のビルド・既存Vitest・実際の認証相互拒否・実売上・Windowsは未検証。サーバー側の集計生成プロセスが未確定なので実運用不可。自動デプロイや有料CIを実行する前に承認確認。
+
+
+## 追加実装: 既存売上レポートの検査・生成（未接続）
+src/dashboard-sales-producer.ts とCLIを追加。既存rms_daily_salesの集計済みMarkdownを入力に使う。ただし、元ツールの応答だけでは完全性が不明なため、独立した承認済み集計元による日別件数の確認が必須。coverageComplete は取得元の申告であり、それ単独で完全性を保証しない。件数照合・レポート内の売上総額/件数/平均の整合検査、対象期間・取得日時の照合を実施する。ゼロの日は独立した日別件数で0が確認できた場合のみ補完。税込/送料/値引き/返品の売上定義はRMS照合前。既存定義に合わせてtotalPrice合算・注文日JST・ステータス100〜700を想定するが、Markdownだけではこれを実証できない。
+入力JSONは source=rms_daily_sales, shop=IWISS TOOLS, timezone=Asia/Tokyo, definitionId=rms-daily-totalprice-v1（案）, coverageComplete=true, periodStart/periodEnd, fetchedAt（元の取得時刻）, coverage=[{date,orders},...], markdown（元のレポート本文）。coverageは全対象日を含む。個人情報・注文番号は入力しない。reportとcoverageは同じ店舗・期間・定義・取得時点で確認すること。実際の生成元は未確定。会社許可済みの入力ファイルを管理者が指定し、定義照合後にのみ有効化する。
+DASHBOARD_SALES_PRODUCER_ENABLED=true / DASHBOARD_SALES_PRODUCER_INPUT_PATH（会社承認済みの絶対パス） / DASHBOARD_SALES_SNAPSHOT_PATH / DASHBOARD_SALES_DEFINITION_ID。初期無効。依存導入済み環境で npm run build 後 node dist/dashboard-sales-producer-cli.js を1回実行する構成。自動起動・外部通信・スケジューラ・RMS API直接呼出は追加していない。既存の承認済み集計生成プロセスに組み込む想定。保存先の権限管理と永続性は別途確認。実データ、設定、デプロイ変更なし。
+Linux Node22.16.0、TypeScript5.8.3 strictで新規モジュール3ファイルをコンパイル、Node実行39/39合格（前回19＋変換/保存20）。node --test tests/dashboard-sales.node.mjs tests/dashboard-sales-producer.node.mjs。全体ビルド・Express統合・会社実売上・Windows実機・外部費用・取得元の権限は未確認。取得元の確定と費用/データ許可がないため有効化しない。
