@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../dist/analytics/store.js';
+import { readClosedAnalyticsSnapshot } from '../dist/dashboard-sales-analytics.js';
+import { syncOneClosedDay } from '../dist/dashboard-sales-sync.js';
+
+async function withStore(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'sales-sync-'));
+  try {
+    const db = new Store(dir);
+    try { await fn(db); } finally { db.close(); }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
+test('existing collector and SQLite store feed the read-only dashboard projection', () => withStore(async db => {
+  const now = Date.now();
+  const today = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const date = new Date(yesterday + 'T00:00:00+09:00');
+  for (let d = yesterday.slice(0, 7) + '-01'; !today.endsWith('-01') && d < yesterday;
+    d = new Date(Date.parse(d) + 86400000).toISOString().slice(0, 10)) {
+    db.saveSales({ day:d, orders:0, total:0, shopCoupon:0, couponComplete:true,
+      coupons:[], skus:[], searched:0, excluded:0, sourceAt:new Date(now).toISOString() });
+  }
+
+  const order = {
+    orderNumber:'fixture', orderProgress:500, orderDatetime:date.toISOString(),
+    totalPrice:1200, couponShopPrice:0, couponOtherPrice:0, couponAllTotalPrice:0,
+    PackageModelList:[{ ItemModelList:[{ itemDetailId:1, manageNumber:'example',
+      units:1, priceTaxIncl:1200, SkuModelList:[{ variantId:'sku' }] }] }],
+  };
+  let calls = 0;
+  const client = () => ({
+    post: async (path, {body}) => {
+      calls++;
+      if (path.endsWith('/searchOrder/')) {
+        assert.equal(body.startDatetime, yesterday + 'T00:00:00+0900');
+        return { PaginationResponseModel:{ totalPages:1,totalRecordsAmount:1 }, orderNumberList:['fixture'] };
+      }
+      assert.equal(path, '/es/2.0/order/getOrder/');
+      return { OrderModelList:[order] };
+    }
+  });
+  assert.deepEqual(await syncOneClosedDay(db, client, now), {status:'complete',date:yesterday});
+  assert.equal(calls, 5);
+  assert.equal((await syncOneClosedDay(db, client, now)).status, 'cooldown');
+  db.db.prepare("UPDATE sync_log SET at=? WHERE kind='dashboard_sales_job'").run(new Date(now - 3601000).toISOString());
+  assert.equal((await syncOneClosedDay(db, client, now)).status, 'current');
+  assert.equal(calls, 5);
+  const snapshot = await readClosedAnalyticsSnapshot(db.path, Date.now());
+  assert.equal(snapshot.rows.at(-1).revenue, 1200);
+  assert.equal(snapshot.rows.reduce((sum, row) => sum + row.revenue, 0), 1200);
+  assert.equal(JSON.stringify(snapshot).includes('fixture'), false);
+}));
+
+test('collection failure leaves the period missing and persists cooldown', () => withStore(async db => {
+  const now = Date.now();
+  await assert.rejects(() => syncOneClosedDay(db, () => ({
+    post: async () => { throw Error('fixture failure'); }
+  }), now), /DASHBOARD_SALES_SYNC_FAILED/);
+  assert.equal(db.db.prepare('SELECT count(*) AS n FROM shop_day').get().n, 0);
+  const notCalled = () => assert.fail('duplicate request');
+  assert.equal((await syncOneClosedDay(db, notCalled, now)).status, 'cooldown');
+}));
