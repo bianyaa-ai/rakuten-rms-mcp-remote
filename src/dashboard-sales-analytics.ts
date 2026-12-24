@@ -2,6 +2,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 export const CLOSED_DEFINITION = 'rms-analytics-closed-v1';
+export const RKARTE_DEFINITION = 'rms-rkarte-closed-v1';
 const DAY = 86400000;
 const JST = 9 * 3600000;
 function object(x: unknown): Record<string, unknown> {
@@ -24,21 +25,27 @@ export function closedDates(now: number): string[] {
   const start = today.endsWith('-01') ? end : Date.parse(today.slice(0, 7) + '-01');
   return Array.from({ length: (end - start) / DAY + 1 }, (_, i) => new Date(start + i * DAY).toISOString().slice(0, 10));
 }
-export function validateClosedSnapshot(value: unknown, now: number) {
+export function validateClosedSnapshot(value: unknown, now: number, definition = CLOSED_DEFINITION, keepHistory = false) {
   const x = object(value), dates = closedDates(now);
-  if (x.source !== 'rakuten-rms' || x.shop !== 'IWISS TOOLS' || x.timezone !== 'Asia/Tokyo' || x.definitionId !== CLOSED_DEFINITION || x.complete !== true || !Array.isArray(x.rows) || x.rows.length !== dates.length) throw Error('incomplete closed period');
+  if (x.source !== 'rakuten-rms' || x.shop !== 'IWISS TOOLS' || x.timezone !== 'Asia/Tokyo' || x.definitionId !== definition || x.complete !== true || !Array.isArray(x.rows) || (definition === RKARTE_DEFINITION ? x.rows.length < dates.length || x.rows.length > 60 : x.rows.length !== dates.length)) throw Error('incomplete closed period');
   const seen = new Map<string, { date: string; revenue: number; orders: number; sourceAt: string }>();
+  const earliest = new Date(Date.parse(dates.at(-1)!) - 59 * DAY).toISOString().slice(0, 10);
+  const last = dates.at(-1)!;
   for (const raw of x.rows) {
     const r = object(raw);
-    if (typeof r.date !== 'string' || !dates.includes(r.date) || seen.has(r.date)) throw Error('invalid date coverage');
+    if (typeof r.date !== 'string' || !(definition === RKARTE_DEFINITION
+      ? /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Number.isFinite(Date.parse(r.date))
+        && new Date(Date.parse(r.date)).toISOString().slice(0, 10) === r.date && r.date >= earliest && r.date <= last
+      : dates.includes(r.date)) || seen.has(r.date)) throw Error('invalid date coverage');
     const revenue = integer(r.revenue), orders = integer(r.orders), stamp = timestamp(r.sourceAt);
     if ((!orders && revenue !== 0) || stamp < Date.parse(r.date) + DAY - JST || stamp > now + 60000) throw Error('invalid closed day');
     seen.set(r.date, { date: r.date, revenue, orders, sourceAt: new Date(stamp).toISOString() });
   }
-  const rows = dates.map(d => seen.get(d)!);
-  const newest = Math.max(...rows.map(r => Date.parse(r.sourceAt)));
+  if (dates.some(d => !seen.has(d))) throw Error('incomplete closed period');
+  const rows = keepHistory ? [...seen.values()].sort((a,b) => a.date.localeCompare(b.date)) : dates.map(d => seen.get(d)!);
+  const newest = Math.max(...[...seen.values()].map(r => Date.parse(r.sourceAt)));
   if (timestamp(x.fetchedAt) !== newest) throw Error('aggregate timestamp mismatch');
-  return { source: 'rakuten-rms' as const, shop: 'IWISS TOOLS' as const, timezone: 'Asia/Tokyo' as const, definitionId: CLOSED_DEFINITION, fetchedAt: new Date(newest).toISOString(), rows };
+  return { source: 'rakuten-rms' as const, shop: 'IWISS TOOLS' as const, timezone: 'Asia/Tokyo' as const, definitionId: definition, fetchedAt: new Date(Math.max(...rows.map(r => Date.parse(r.sourceAt)))).toISOString(), rows };
 }
 export async function readClosedAnalyticsSnapshot(path: string, now: number) {
   if (!isAbsolute(path) || basename(path) !== 'rakuten.sqlite' || await realpath(path) !== resolve(path)) throw Error('unsafe analytics path');

@@ -2,7 +2,7 @@
 import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { open, rename, unlink } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import { CLOSED_DEFINITION, validateClosedSnapshot, readClosedAnalyticsSnapshot } from './dashboard-sales-analytics.js';
+import { CLOSED_DEFINITION, RKARTE_DEFINITION, validateClosedSnapshot, readClosedAnalyticsSnapshot } from './dashboard-sales-analytics.js';
 
 type Env = Record<string, string | undefined>;
 type Row = { date: string; revenue: number; orders: number; sourceAt?: string };
@@ -23,7 +23,7 @@ function dateRange(now: number): string[] {
   return Array.from({ length: (end - start) / DAY + 1 }, (_, i) => new Date(start + i * DAY).toISOString().slice(0, 10));
 }
 export function validateAggregate(value: unknown, definition: string, now: number): Snapshot {
-  if (definition === CLOSED_DEFINITION) return validateClosedSnapshot(value, now);
+  if (definition === CLOSED_DEFINITION || definition === RKARTE_DEFINITION) return validateClosedSnapshot(value, now, definition);
   const x = record(value);
   if (x.source !== 'rakuten-rms' || x.shop !== 'IWISS TOOLS' || x.timezone !== 'Asia/Tokyo' || x.definitionId !== definition || x.complete !== true) throw Error('unverified source or coverage');
   if (typeof x.fetchedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(x.fetchedAt)) throw Error('invalid timestamp');
@@ -99,7 +99,9 @@ export function createDashboardSalesHandler(env: Env = process.env, load: (path:
 /** Publish only an approved complete daily aggregate. No RMS requests here. */
 export async function publishDashboardSalesAggregate(input: unknown, path: string, definition: string, now = Date.now()): Promise<void> {
   if (definition === CLOSED_DEFINITION || !isAbsolute(path) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition)) throw Error('invalid publication configuration');
-  const clean = validateAggregate(input, definition, now);
+  const clean = definition === RKARTE_DEFINITION
+    ? validateClosedSnapshot(input, now, definition, true)
+    : validateAggregate(input, definition, now);
   const lockPath = path + '.lock';
   const lock = await open(lockPath, 'wx', 0o600);
   const next = path + '.' + randomUUID() + '.next';
