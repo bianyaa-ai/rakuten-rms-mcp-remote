@@ -8,6 +8,16 @@ type Change = z.infer<typeof changeSchema>;
 type Result = z.infer<typeof resultSchema>;
 type Job = {id:string;change?:Change;claimed:boolean;expiresAt:number;resolve:(r:Result)=>void};
 let job: Job | undefined;
+const sessionSchema = z.enum(["campaign_page_open", "rms_login_required", "campaign_page_required"]);
+let lastPollAt: number | null = null;
+let lastSession: z.infer<typeof sessionSchema> | null = null;
+export function budgetWorkerStatus(now = Date.now()) {
+  return {
+    state: lastPollAt === null ? "unknown" : now - lastPollAt <= 20_000 ? "recent_poll" : "stale",
+    lastPollAt: lastPollAt === null ? null : new Date(lastPollAt).toISOString(),
+    session: lastSession
+  };
+}
 const fail = (message:string):Result => ({ok:false,message});
 export async function requestBudgetWorker(change?:Change):Promise<Result> {
   if (!process.env.RPP_BUDGET_BRIDGE_TOKEN || job) return fail('Windows連携未設定または実行中');
@@ -29,6 +39,8 @@ function authorized(req:Request) {
 export function mountBudgetBridge(app:Express) {
   app.post('/rpp/budget-worker/poll',(req,res)=>{
     if(!authorized(req)) {res.sendStatus(401);return;}
+    lastPollAt=Date.now();
+    lastSession=sessionSchema.safeParse(req.body?.session).data ?? null;
     if(!job || job.claimed) {res.sendStatus(204);return;}
     job.claimed=true;
     res.json({id:job.id,change:job.change,expiresAt:job.expiresAt});

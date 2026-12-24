@@ -92,6 +92,16 @@ export async function createBudgetPageSession(page: Page, shop: string, label: s
     }};
 }
 let busy = false;
+let observation: { shop: string; yen: number; observedAt: string } | null = null;
+
+export function observedMonthlyBudget(shop: string, now = new Date()) {
+  if (!observation || observation.shop !== shop) return null;
+  const observed = Date.parse(observation.observedAt);
+  const age = now.getTime() - observed;
+  const jstMonth = (ms: number) => new Date(ms + 9 * 3_600_000).toISOString().slice(0, 7);
+  if (age < 0 || age > 24 * 3_600_000 || jstMonth(observed) !== jstMonth(now.getTime())) return null;
+  return observation;
+}
 export function registerBudgetTools(server: McpServer) {
   const run = async (change?: { expectedBudget: number; targetBudget: number; confirmUpdate: boolean }) => {
     const result = (value: { ok: boolean; [key: string]: unknown }) => ({ ...(value.ok ? {} : { isError: true as const }), content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
@@ -102,9 +112,14 @@ export function registerBudgetTools(server: McpServer) {
       return result({ ok: false, message: '未有効化・実行中・承認不足・上限超過のため実行しません' });
     busy = true;
     try {
-      if (env.RPP_BUDGET_BRIDGE_TOKEN) return result(await requestBudgetWorker(change ? { expectedBudget: change.expectedBudget, targetBudget: change.targetBudget, ceiling } : undefined));
-      const session = await openBudgetSession(env);
-      return result(await operateBudget(session, env.RPP_BUDGET_SHOP, change ? { ...change, ceiling } : undefined));
+      const command = change ? { ...change, ceiling } : undefined;
+      const value = env.RPP_BUDGET_BRIDGE_TOKEN ? await requestBudgetWorker(command) :
+        await operateBudget(await openBudgetSession(env), env.RPP_BUDGET_SHOP, command);
+      if (!change && value.ok && value.shop === env.RPP_BUDGET_SHOP &&
+          "budget" in value && typeof value.budget === 'number' && amount.safeParse(value.budget).success) {
+        observation = { shop: value.shop, yen: value.budget, observedAt: new Date().toISOString() };
+      }
+      return result(value);
     } catch { return result({ ok: false, message: 'ブラウザ認証または設定を確認してください。予算変更は実行していません。' }); }
     finally { busy = false; }
   };

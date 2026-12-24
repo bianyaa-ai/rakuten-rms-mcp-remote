@@ -6,7 +6,8 @@ import express from "express";
 import { once } from "node:events";
 import { FILES, PERIOD } from "./helpers/rpp-fixtures.js";
 import { prepareSnapshot, persistSnapshot, readSnapshot, SNAPSHOT_KINDS, type SnapshotInput } from "../src/rpp/snapshot.js";
-import { dataStatus, querySettings, querySnapshot, snapshotConfig } from "../src/rpp/snapshot-access.js";
+import { dataStatus, queryMorningSummary, querySettings, querySnapshot, snapshotConfig } from "../src/rpp/snapshot-access.js";
+import { uploadSnapshot } from "../local-tools/rpp-browser/upload.js";
 import { ingestSnapshot, mountSnapshotIngest, validIngestToken } from "../src/rpp/snapshot-ingest.js";
 
 const now = new Date("2026-12-03T06:00:00Z");
@@ -49,6 +50,30 @@ describe("RPP cloud snapshot (synthetic only)",()=>{
     expect(()=>prepareSnapshot(period,shop,now)).toThrow("report_type_or_period_mismatch");
     expect(()=>prepareSnapshot(capture(),shop,new Date("2026-11-28T00:00:00Z"))).toThrow("future_acquisition");
   });
+  it("preserves history and CSV timestamps when reports finish 4 and 6 seconds later",()=>{
+    const input=capture();
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:10+09:00";
+    input.files.keyword_report.sourceExportedAt="2026-11-29T09:01:08+09:00";
+    const snapshot=prepareSnapshot(input,shop,now);
+    expect(snapshot.payload.files.item_report.sourceExportedAt).toBe("2026-11-29T00:01:10.000Z");
+    expect(snapshot.payload.files.keyword_report.sourceExportedAt).toBe("2026-11-29T00:01:08.000Z");
+    expect(snapshot.reports.map(r=>r.reportExportedAt)).toEqual([
+      "2026-11-29T00:01:14.000Z","2026-11-29T00:01:14.000Z"
+    ]);
+  });
+  it("accepts exactly 10 seconds after the history timestamp but rejects larger gaps",()=>{
+    const input=capture();
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:04+09:00";
+    expect(prepareSnapshot(input,shop,now).reports[0].reportExportedAt).toBe("2026-11-29T00:01:14.000Z");
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:03.999+09:00";
+    expect(()=>prepareSnapshot(input,shop,now)).toThrow("report_export_after_history:item_report");
+  });
+  it("rejects a report after acquisition even within the history tolerance",()=>{
+    const input=capture();
+    input.acquiredAt="2026-11-29T09:01:13+09:00";
+    for(const kind of SNAPSHOT_KINDS) input.files[kind].sourceExportedAt="2026-11-29T09:01:08+09:00";
+    expect(()=>prepareSnapshot(input,shop,now)).toThrow("report_export_after_acquisition:item_report");
+  });
   it("rejects exports before the full period ends and timestamps after capture",()=>{
     const a=capture(); a.files.item_report.csvText=a.files.item_report.csvText.replace("2026-11-29 09:01:14","2026-11-28 09:01:14");
     expect(()=>prepareSnapshot(a,shop,now)).toThrow("report_export_before_period_end");
@@ -83,6 +108,64 @@ describe("RPP cloud snapshot (synthetic only)",()=>{
     expect(await ingestSnapshot(config(),a,now)).toMatchObject({ok:true,duplicate:true});
     a.files.item_settings.csvText=a.files.item_settings.csvText.replace(",22,No",",23,No");
     expect(await ingestSnapshot(config(),a,now)).toEqual({ok:false,reason:"source_conflict"});
+  });
+  it("recovers from lost HTTP acknowledgement by resending the same capture without duplicate storage", async () => {
+    const store = "IWISS TOOLs " + String.fromCodePoint(0x697d,0x5929,0x5e02,0x5834,0x5e97);
+    const token = "a".repeat(64);
+    const app = express();
+    mountSnapshotIngest(app, { RPP_SNAPSHOT_INGEST_TOKEN: token }, () => ({ root, shop: store }));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("missing_port");
+      const send: typeof fetch = (_url, options) => fetch("http://127.0.0.1:" + address.port + "/rpp/snapshots", options);
+      const input = { ...capture(), shop: store };
+      await expect(uploadSnapshot(input, token, async (...args) => {
+        const response = await send(...args);
+        expect(response.status).toBe(201);
+        await response.arrayBuffer();
+        throw new Error("connection_lost_after_write");
+      })).rejects.toThrow("connection_lost_after_write");
+      expect(await uploadSnapshot(input, token, send)).toMatchObject({ duplicate: true });
+      const status = await dataStatus({ root, shop: store }, now);
+      expect(status).toMatchObject({ status: "available", snapshotCount: 1, capacity: { count: 1, state: "ok" } });
+      const metrics = await querySnapshot({ root, shop: store }, { period: PERIOD, view: "summary" }, now);
+      const report = prepareSnapshot(input, store, now).reports[0];
+      expect(metrics).toMatchObject({ reports: [{ totals: report.totals }, expect.any(Object)] });
+    } finally {
+      server.close();
+    }
+  });
+  it("uses exact periods and exposes missing morning targets at the JST month boundary", async () => {
+    const boundary = new Date("2026-12-01T00:00:00+09:00");
+    const morning = await queryMorningSummary(config(), boundary);
+    expect(morning.targets).toMatchObject([
+      { name: "yesterday", period: { start: "2026-11-30", end: "2026-11-30" }, state: "not_acquired" },
+      { name: "last7Days", period: { start: "2026-11-24", end: "2026-11-30" }, state: "not_acquired" },
+      { name: "monthToDate", period: null, state: "no_elapsed_day" }
+    ]);
+  });
+  it("plans one shared capture when yesterday and month to date are the same range", async () => {
+    const morning = await queryMorningSummary(config(), new Date("2026-12-02T08:00:00+09:00"));
+    expect(morning.collectionPlan).toEqual({
+      targetTimeJst: "08:00", exceedsCountLimit: false,
+      requestedPeriods: [{ start: "2026-12-01", end: "2026-12-01" }, { start: "2026-11-25", end: "2026-12-01" }]
+    });
+  });
+  it("retains changed attribution data exported later for the same period", async () => {
+    const input = capture();
+    await ingestSnapshot(config(), input, now);
+    input.acquiredAt = "2026-11-29T13:00:00+09:00";
+    input.files.item_report.sourceExportedAt = "2026-11-29T12:05:00+09:00";
+    input.files.item_report.csvText = input.files.item_report.csvText.replace("09:01:14", "12:00:00");
+    input.files.keyword_report.sourceExportedAt = "2026-11-29T12:06:00+09:00";
+    input.files.keyword_report.csvText = input.files.keyword_report.csvText.replace("09:01:14", "12:01:00");
+    expect(await ingestSnapshot(config(), input, now)).toMatchObject({ duplicate: false });
+    const status = await dataStatus(config(), now);
+    expect(status).toMatchObject({ snapshotCount: 2,
+      latest: { period: PERIOD, attribution: [{ windows: { hours12: { complete: true } } }, expect.any(Object)] }
+    });
   });
   it("requires explicit activation and a strong separate upload token",()=>{
     expect(snapshotConfig({})).toBeNull();

@@ -26,9 +26,18 @@ export function ingestDownload(kind: Kind, bytes: Uint8Array, suggestedName: str
       return { ok: false, reason: "bad_zip", detail: e instanceof Error ? e.message : "ZIPを読めません" };
     }
   }
-  const text = decodeCp932(csvBytes);
-  if (text === null) return { ok: false, reason: "undecodable", detail: "CP932として復号できません" };
-  const v = verifyFile(kind, text, exp);
-  if (!v.ok) return { ok: false, reason: "verification_failed", detail: v.errors.join(" / ") };
-  return { ok: true, text, entry: clip(entry), rows: v.rows, period: v.period };
+  let utf8: string | null = null;
+  try { utf8 = new TextDecoder("utf-8", { fatal: true }).decode(csvBytes); }
+  catch { /* CP932 is common in RMS exports. */ }
+  const candidates = new Set([utf8, decodeCp932(csvBytes)]);
+  let validationErrors: string[] | undefined;
+  for (const text of candidates) {
+    if (text === null) continue;
+    const verdict = verifyFile(kind, text, exp);
+    if (verdict.ok) return { ok: true, text, entry: clip(entry), rows: verdict.rows, period: verdict.period };
+    validationErrors ??= verdict.errors;
+  }
+  return validationErrors
+    ? { ok: false, reason: "verification_failed", detail: validationErrors.join(" / ") }
+    : { ok: false, reason: "undecodable", detail: "UTF-8/CP932 decoding failed" };
 }

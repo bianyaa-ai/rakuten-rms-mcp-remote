@@ -65,3 +65,35 @@ it("matches a CP932 upload against all previewed insert, update, delete and excl
     await rm(journalDir, { recursive: true, force: true });
   }
 });
+
+it("reuses a matching export and bounds completion polling without reissuing it", async () => {
+  const receipt = { id: "existing", shop: "iwiss", kind: "keyword_report" as const, period: PERIOD };
+  const generate = vi.fn();
+  const readStatus = vi.fn<ReportFixture["readStatus"]>().mockResolvedValue({ state: "pending" });
+  const waitForStatus = vi.fn().mockResolvedValue(undefined);
+  const download = vi.fn(async () => ({ bytes: zipOf("keyword_report"), suggestedName: "report.zip" }));
+  const fixture: ReportFixture = { findExisting: async () => [receipt], generate, readStatus, download };
+  const save = vi.fn(async () => "memory");
+  const input = { ...receipt, fixture, save, maxStatusReads: 3, waitForStatus };
+  expect(await rehearseReportJob(input)).toMatchObject({ stage: "pending", receipt });
+  expect(readStatus).toHaveBeenCalledTimes(3);
+  expect(waitForStatus).toHaveBeenCalledTimes(2);
+  expect(generate).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+  readStatus.mockResolvedValue({ state: "complete", receipt });
+  expect(await rehearseReportJob(input)).toMatchObject({ ok: true, simulated: true });
+  expect(download).toHaveBeenCalledExactlyOnceWith(receipt);
+  expect(generate).not.toHaveBeenCalled();
+});
+
+it("never generates again on ambiguous reports or an uncertain generation response", async () => {
+  const receipt = { id: "existing", shop: "iwiss", kind: "item_report" as const, period: PERIOD };
+  const generate = vi.fn().mockRejectedValue(new Error("transport"));
+  const fixture: ReportFixture = { findExisting: async () => [receipt, receipt], generate, readStatus: vi.fn(), download: vi.fn() };
+  const input = { ...receipt, fixture, save: vi.fn() };
+  expect(await rehearseReportJob(input)).toMatchObject({ stage: "ambiguous_existing_job" });
+  expect(generate).not.toHaveBeenCalled();
+  expect(await rehearseReportJob({ ...input, fixture: { ...fixture, findExisting: undefined } }))
+    .toMatchObject({ stage: "generation_outcome_unknown" });
+  expect(generate).toHaveBeenCalledTimes(1);
+});

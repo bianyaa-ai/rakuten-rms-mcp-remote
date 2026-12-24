@@ -14,7 +14,11 @@ export const SNAPSHOT_KINDS = [
   "item_report", "keyword_report", "item_settings", "keyword_settings", "exclusion_list"
 ] as const;
 export type SnapshotKind = typeof SNAPSHOT_KINDS[number];
-export type SnapshotFile = { csvText: string; sourceExportedAt: string };
+export type SnapshotFile = {
+  csvText: string;
+  /** RMS download-history row timestamp. Reports also carry their own CSV output timestamp. */
+  sourceExportedAt: string;
+};
 export type SnapshotInput = {
   shop: string;
   acquiredAt: string;
@@ -22,6 +26,9 @@ export type SnapshotInput = {
   files: Record<SnapshotKind, SnapshotFile>;
 };
 const MAX_BYTES = 32 * 1024 * 1024;
+// RMS can register a history row shortly before the report finishes writing.
+// Only this ordering check has a tolerance; the actual timestamps stay intact.
+const MAX_REPORT_AFTER_HISTORY_MS = 10_000;
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 const iso = (s: string) => {
   if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|\+09:00)$/.test(s)) throw new Error("invalid_timestamp");
@@ -60,13 +67,15 @@ export function prepareSnapshot(input: SnapshotInput, expectedShop: string, now 
     const exported = result.exportedAt?.normalize("NFKC").replace(" ", "T");
     if (!exported) throw new Error("missing_report_export_time:" + kind);
     const reportExportedAt = iso(exported + "+09:00");
-    if (Date.parse(reportExportedAt) > Date.parse(files[kind].sourceExportedAt)) throw new Error("report_export_after_history:" + kind);
-    if (Date.parse(reportExportedAt) < result.end + 86_400_000) throw new Error("report_export_before_period_end:" + kind);
-    if (Date.parse(reportExportedAt) > Date.parse(acquiredAt)) throw new Error("report_export_after_acquisition:" + kind);
+    const reportMs = Date.parse(reportExportedAt);
+    const historyMs = Date.parse(files[kind].sourceExportedAt);
+    if (reportMs - historyMs > MAX_REPORT_AFTER_HISTORY_MS) throw new Error("report_export_after_history:" + kind);
+    if (reportMs < result.end + 86_400_000) throw new Error("report_export_before_period_end:" + kind);
+    if (reportMs > Date.parse(acquiredAt)) throw new Error("report_export_after_acquisition:" + kind);
     const cutoff12 = result.end + 86_400_000 + 12 * 3_600_000;
     return { kind, rows: result.analysis.rowCount, reportExportedAt, attributionComplete: result.attributionComplete,
       attributionWindows: {
-        hours12: { complete: Date.parse(reportExportedAt) >= cutoff12, completeFrom: new Date(cutoff12).toISOString() },
+        hours12: { complete: reportMs >= cutoff12, completeFrom: new Date(cutoff12).toISOString() },
         hours720: { complete: result.attributionComplete, completeFrom: new Date(result.end + 86_400_000 + 720 * 3_600_000).toISOString() }
       },
       attributionCompleteFromJst: result.attributionCompleteFromJst, totals: result.totals, warnings: result.analysis.warnings };
