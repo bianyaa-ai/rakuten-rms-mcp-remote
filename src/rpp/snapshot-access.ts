@@ -71,7 +71,7 @@ export function snapshotMeta(s: PreparedSnapshot, now = new Date()) {
 export function selectSnapshot(list: PreparedSnapshot[], period?: SnapshotInput["period"]) {
   return period ? list.find(s=>s.payload.period.start===period.start && s.payload.period.end===period.end) : list[0];
 }
-function snapshotCapacity(all: PreparedSnapshot[]) {
+export function snapshotCapacity(all: PreparedSnapshot[]) {
   const bytes = all.reduce((total, snapshot) => total + Buffer.byteLength(snapshot.serialized, "utf8"), 0);
   const utilization = Math.max(all.length / MAX_SNAPSHOTS, bytes / MAX_CATALOGUE_BYTES);
   return { count: all.length, maxCount: MAX_SNAPSHOTS, bytes, maxBytes: MAX_CATALOGUE_BYTES,

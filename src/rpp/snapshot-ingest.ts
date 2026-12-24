@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import express, { type Request, type Response, type NextFunction, type Express } from "express";
-import { catalogue, snapshotConfig, MAX_SNAPSHOTS, MAX_CATALOGUE_BYTES, type SnapshotConfig } from "./snapshot-access.js";
-import { prepareSnapshot, persistSnapshot, SNAPSHOT_KINDS, type SnapshotInput } from "./snapshot.js";
+import { catalogue, snapshotCapacity, snapshotConfig, type SnapshotConfig } from "./snapshot-access.js";
+import { prepareSnapshot, persistSnapshot, SNAPSHOT_KINDS, type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
 
 const MAX_BODY = 32 * 1024 * 1024;
 const digest = (s:string) => createHash("sha256").update(s).digest();
@@ -12,29 +12,34 @@ export function validIngestToken(auth:string|undefined, token:string|undefined):
 // Only one writer per process. Deployment is limited to one replica.
 // Never mount this endpoint on a multi-replica deployment without a shared lock.
 let writing=false;
-export async function ingestSnapshot(config:SnapshotConfig,input:SnapshotInput,now=new Date()) {
+export async function ingestSnapshot(config:SnapshotConfig,input:SnapshotInput,now=new Date(), mayPersist: () => boolean = () => true) {
   if(writing) return {ok:false as const,reason:"busy"};
   writing=true;
   try {
     const prepared=prepareSnapshot(input,config.shop,now);
-    const existing=await catalogue(config,now);
-    const same=existing.find(s=>s.id===prepared.id);
-    if(same) return {ok:true as const,id:same.id,duplicate:true};
-    // A repeated capture of the exact same five source files is idempotent.
-    const sameSource=(s:typeof prepared)=>SNAPSHOT_KINDS.every(k=>
-      s.payload.files[k].sourceExportedAt===prepared.payload.files[k].sourceExportedAt);
-    const previous=existing.find(sameSource);
-    if(previous) {
-      if(SNAPSHOT_KINDS.some(k=>previous.payload.files[k].sha256!==prepared.payload.files[k].sha256))
-        return {ok:false as const,reason:"source_conflict"};
-      return {ok:true as const,id:previous.id,duplicate:true};
-    }
-    if(existing.length>=MAX_SNAPSHOTS || existing.reduce((n,s)=>n+Buffer.byteLength(s.serialized,"utf8"),0)+
-      Buffer.byteLength(prepared.serialized,"utf8")>MAX_CATALOGUE_BYTES)
-      return {ok:false as const,reason:"capacity_limit"};
+    const { decision } = await snapshotAdmission(config, prepared, now);
+    if (decision) return decision;
+    // The OAuth preview or grant can expire while the catalogue is read.
+    if (!mayPersist()) return {ok:false as const,reason:"approval_expired"};
     const saved=await persistSnapshot(config.root,input,config.shop,now);
     return {ok:true as const,id:saved.id,duplicate:false};
   } finally {writing=false;}
+}
+export async function snapshotAdmission(config: SnapshotConfig, prepared: PreparedSnapshot, now: Date) {
+  const existing = await catalogue(config, now);
+  const capacity = snapshotCapacity(existing);
+  const same = existing.find(s => s.id === prepared.id);
+  if (same) return { capacity, decision: { ok: true as const, id: same.id, duplicate: true } };
+  const previous = existing.find(s => SNAPSHOT_KINDS.every(k =>
+    s.payload.files[k].sourceExportedAt === prepared.payload.files[k].sourceExportedAt));
+  if (previous) {
+    if (SNAPSHOT_KINDS.some(k => previous.payload.files[k].sha256 !== prepared.payload.files[k].sha256))
+      return { capacity, decision: { ok: false as const, reason: "source_conflict" } };
+    return { capacity, decision: { ok: true as const, id: previous.id, duplicate: true } };
+  }
+  if (capacity.count >= capacity.maxCount || capacity.bytes + Buffer.byteLength(prepared.serialized) > capacity.maxBytes)
+    return { capacity, decision: { ok: false as const, reason: "capacity_limit" } };
+  return { capacity, decision: null };
 }
 // Separate upload-only token, not the RMS license, OAuth passcode or MCP token.
 // The octet-stream body prevents the generic MCP JSON parser from consuming it.
