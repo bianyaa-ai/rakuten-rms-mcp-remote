@@ -16,6 +16,9 @@ import {
   type OAuthTokenVerifier,
 } from '@modelcontextprotocol/server';
 
+import { RPP_IMPORT_CALLBACK, RPP_IMPORT_CLIENT, RPP_IMPORT_SCOPE, issueImportToken,
+  resetImportGrantForTests, validImportRequest, verifiedImportToken } from './rpp/import-auth.js';
+
 const ACCESS_TOKEN_TTL = 30 * 24 * 3600;
 const AUTH_CODE_TTL = 600;
 
@@ -38,6 +41,7 @@ type AuthCode = {
   scope: string;
   expires_at: number;
   used: boolean;
+  importResource?: string;
 };
 
 type AccessToken = {
@@ -55,6 +59,7 @@ type PendingAuth = {
   code_challenge_method: string;
   scope: string;
   expires_at: number;
+  importResource?: string;
 };
 
 const store = {
@@ -131,6 +136,7 @@ export function resetOAuthStoreForTests(): void {
   store.authCodes.clear();
   store.accessTokens.clear();
   pendingAuth.clear();
+  resetImportGrantForTests();
 }
 
 function passcode(): string | undefined {
@@ -168,6 +174,8 @@ function scopesFrom(scope: string): string[] {
  * MCP `OAuthTokenVerifier`: populates `expiresAt` (required by SDK bearer auth).
  */
 export async function verifyAccessToken(token: string): Promise<AuthInfo> {
+  const intake = verifiedImportToken(token);
+  if (intake) return intake;
   const apiKey = process.env.RMS_MCP_API_KEY?.trim();
   if (apiKey && constantTimeEq(token, apiKey)) {
     return {
@@ -187,7 +195,7 @@ export async function verifyAccessToken(token: string): Promise<AuthInfo> {
   return {
     token,
     clientId: rec.client_id,
-    scopes: scopesFrom(rec.scope || 'mcp'),
+    scopes: scopesFrom(rec.scope || 'mcp').filter(scope => scope !== RPP_IMPORT_SCOPE),
     expiresAt: Math.floor(rec.expires_at),
   };
 }
@@ -244,6 +252,12 @@ export async function registerClient(req: Request, res: Response): Promise<void>
   res.status(201).json(record);
 }
 
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, character => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[character]!);
+}
+
 function authorizeForm(opts: {
   clientName: string;
   stateToken: string;
@@ -265,14 +279,14 @@ button{margin-top:12px;width:100%;padding:10px;font-size:16px;background:#225533
 <body>
 <h1>rakuten-rms-mcp に接続を許可</h1>
 <div class="box">
-  <p>${opts.clientName} から接続要求があります。</p>
+  <p>${escapeHtml(opts.clientName)} から接続要求があります。</p>
   <form method="post" action="/oauth/authorize">
     <input type="hidden" name="state_token" value="${opts.stateToken}">
     <input type="password" name="passcode" placeholder="共有パスコード" autofocus required>
     <button type="submit">許可する</button>
   </form>
   ${opts.errorHtml ?? ''}
-  <p class="meta">redirect_uri: ${opts.redirectUri}</p>
+  <p class="meta">redirect_uri: ${escapeHtml(opts.redirectUri)}</p>
 </div>
 </body></html>`;
 }
@@ -285,6 +299,13 @@ export function authorizeGet(req: Request, res: Response): void {
   const codeChallenge = String(req.query.code_challenge ?? '');
   const codeChallengeMethod = String(req.query.code_challenge_method ?? '');
   const scope = String(req.query.scope ?? 'mcp');
+  const intake = clientId === RPP_IMPORT_CLIENT;
+  const resource = String(req.query.resource ?? '');
+  if (intake ? scope !== RPP_IMPORT_SCOPE || redirectUri !== RPP_IMPORT_CALLBACK ||
+      !validImportRequest(codeChallenge, resource) : scopesFrom(scope).includes(RPP_IMPORT_SCOPE)) {
+    res.status(403).send('insufficient_scope');
+    return;
+  }
 
   if (responseType !== 'code') {
     res.status(400).send('unsupported_response_type');
@@ -295,11 +316,11 @@ export function authorizeGet(req: Request, res: Response): void {
     return;
   }
   const client = store.clients.get(clientId);
-  if (!client) {
+  if (!client && !intake) {
     res.status(400).send('unknown client_id');
     return;
   }
-  if (!client.redirect_uris.includes(redirectUri)) {
+  if (client && !client.redirect_uris.includes(redirectUri)) {
     res.status(400).send('redirect_uri not registered');
     return;
   }
@@ -312,12 +333,15 @@ export function authorizeGet(req: Request, res: Response): void {
     code_challenge: codeChallenge,
     code_challenge_method: codeChallengeMethod,
     scope,
+    importResource: intake ? resource : undefined,
     expires_at: Date.now() / 1000 + 600,
   });
 
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   res.type('html').send(
     authorizeForm({
-      clientName: client.client_name || 'MCP client',
+      clientName: intake ? 'Windows RPP snapshot import' : client?.client_name || 'MCP client',
       stateToken,
       redirectUri,
     }),
@@ -353,6 +377,11 @@ export function authorizePost(req: Request, res: Response): void {
     return;
   }
 
+  if (pending.importResource && !validImportRequest(pending.code_challenge, pending.importResource)) {
+    pendingAuth.delete(stateToken);
+    res.status(403).send('insufficient_scope');
+    return;
+  }
   const code = crypto.randomBytes(32).toString('base64url');
   store.authCodes.set(code, {
     code,
@@ -361,6 +390,7 @@ export function authorizePost(req: Request, res: Response): void {
     code_challenge: pending.code_challenge,
     code_challenge_method: pending.code_challenge_method,
     scope: pending.scope,
+    importResource: pending.importResource,
     expires_at: Date.now() / 1000 + AUTH_CODE_TTL,
     used: false,
   });
@@ -398,6 +428,17 @@ export function tokenEndpoint(req: Request, res: Response): void {
   }
 
   ac.used = true;
+  if (ac.importResource) {
+    store.authCodes.delete(code);
+    if (req.body?.resource !== ac.importResource) {
+      res.status(400).json({ error: 'invalid_target' });
+      return;
+    }
+    const token = issueImportToken(ac.code_challenge, ac.importResource);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(token ? 200 : 400).json(token ?? { error: 'invalid_grant' });
+    return;
+  }
   const accessToken = crypto.randomBytes(32).toString('base64url');
   store.accessTokens.set(accessToken, {
     token: accessToken,
