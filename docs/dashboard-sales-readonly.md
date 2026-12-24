@@ -74,3 +74,10 @@ IWISS TOOLs 楽天市場店はRMS WEB SERVICE申込済み。楽天公式のサ�
 [公式 searchOrder](https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/common/1-1_service_index/rakutenpayorderapi/searchorder) · [公式 getOrder](https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/common/1-1_service_index/rakutenpayorderapi/getorder)
 
 承認済みの会社端末で、同一店舗・JST・同一締め時点の集計だけを用意する。それぞれのJSONは shop を IWISS TOOLS、timezone を Asia/Tokyo、source を RMS側は rms-final、分析側は rms-analytics-closed-v1 とし、rows は date と整数円の revenue のみに正規化する。金額の出所、集計定義、締め時点は会社内の検証記録に残す。月初から比較日までを渡し、売上が確認できなかった日には行を作らない。node scripts/compare-dashboard-sales.mjs RMS側.json 分析側.json YYYY-MM-DD は最終日と日別差額、両者の期間累計を表示する。差額は分析側からRMS側を引いた値。未取得日は null で扱い、欠損のある系列の累計と差額も未取得とする。出力はローカルで確認し、認証情報や注文データを入力しない。
+
+### 初期化・訂正の準備
+
+- 既存接続では本番設定の有無と /data のマウントまで確認できる。DBの実在・期間・最終同期と、設定元RMSアプリの対応は未確定。未確認のDBを空DB扱いせず、実データ取得と本番初期化は保留。
+- DBがないことを確認して承認を受けた場合に限り、既存ボリュームで node dist/dashboard-sales-sync-cli.js --initialize を一度実行。同期の有効化設定と正規の店舗・パス指定が必要。空ディレクトリだけを受け付け、既存ファイルがあれば停止。楽天への接続なし。メタデータ確認スクリプトでスキーマと対象パスを確認してから、承認済みの同期手順に従う。
+- 通常同期は欠損日を優先。承認済みの訂正日は node dist/dashboard-sales-sync-cli.js --correct YYYY-MM-DD を使用。直近60閉日のうち1日を再取得し、通常同期と同じ排他・60分間隔制限を適用。完全性を検証してから集計を置き換える。返品・減額がRMSの状態や金額に反映される時点は実数で確認する。訂正日の自動選定や本番の定期実行は未設定。
+- 復旧時は同期呼び出しと専用APIを停止し、会社側の正常版に戻す。初期化中断・残留ロックは既存処理の終了と保存先の実体を確認して扱う。SQLiteを先に保全し、復元による上書きは運用承認後。ローカルでは型検査・ビルド、架空の全額キャンセルによる訂正、障害時の集計保持、初期化コマンドの既定無効を確認。

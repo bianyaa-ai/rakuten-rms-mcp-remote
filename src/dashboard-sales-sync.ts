@@ -5,9 +5,17 @@ import { closedDates } from './dashboard-sales-analytics.js';
 const minimumInterval = 60 * 60 * 1000;
 
 // Caller holds the volume lock. The sales reader ignores job-level log events.
-export async function syncOneClosedDay(store: Store, client: () => ReadClient, now = Date.now()) {
+export async function syncOneClosedDay(store: Store, client: () => ReadClient, now = Date.now(), correctionDate?: string) {
   const dates = closedDates(now);
   const lastDate = dates[dates.length - 1];
+  if (correctionDate !== undefined) {
+    const stamp = Date.parse(correctionDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(correctionDate) || !Number.isFinite(stamp)
+        || new Date(stamp).toISOString().slice(0, 10) !== correctionDate
+        || correctionDate > lastDate || Date.parse(lastDate) - stamp >= 60 * 86400000) {
+      throw Error('INVALID_CORRECTION_DATE');
+    }
+  }
   const lastAttempt = store.db.prepare(
     "SELECT at FROM sync_log WHERE kind='dashboard_sales_job' ORDER BY id DESC LIMIT 1"
   ).get();
@@ -18,7 +26,8 @@ export async function syncOneClosedDay(store: Store, client: () => ReadClient, n
   }
   const coverage = store.coverage(dates[0], lastDate);
   // Prioritize yesterday. Otherwise fill one missing day per invocation.
-  const date = coverage.missing.includes(lastDate) ? lastDate : coverage.missing[0];
+  const missing = coverage.missing.includes(lastDate) ? lastDate : coverage.missing[0];
+  const date = correctionDate ?? missing;
   if (!date) return { status: 'current' };
 
   store.tx(() => store.log(date, 'dashboard_sales_job', 'started'));

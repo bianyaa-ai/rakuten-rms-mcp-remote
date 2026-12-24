@@ -33,15 +33,18 @@ test('existing collector and SQLite store feed the read-only dashboard projectio
       units:1, priceTaxIncl:1200, SkuModelList:[{ variantId:'sku' }] }] }],
   };
   let calls = 0;
+  let canceled = false;
   const client = () => ({
     post: async (path, {body}) => {
       calls++;
       if (path.endsWith('/searchOrder/')) {
         assert.equal(body.startDatetime, yesterday + 'T00:00:00+0900');
-        return { PaginationResponseModel:{ totalPages:1,totalRecordsAmount:1 }, orderNumberList:['fixture'] };
+        const activeOnly = !body.orderProgressList.includes(900);
+        const ids = canceled && activeOnly ? [] : ['fixture'];
+        return { PaginationResponseModel:{ totalPages:1,totalRecordsAmount:ids.length }, orderNumberList:ids };
       }
       assert.equal(path, '/es/2.0/order/getOrder/');
-      return { OrderModelList:[order] };
+      return { OrderModelList:[{ ...order, orderProgress:canceled ? 900 : 500 }] };
     }
   });
   assert.deepEqual(await syncOneClosedDay(db, client, now), {status:'complete',date:yesterday});
@@ -54,6 +57,17 @@ test('existing collector and SQLite store feed the read-only dashboard projectio
   assert.equal(snapshot.rows.at(-1).revenue, 1200);
   assert.equal(snapshot.rows.reduce((sum, row) => sum + row.revenue, 0), 1200);
   assert.equal(JSON.stringify(snapshot).includes('fixture'), false);
+  canceled = true;
+  assert.equal((await syncOneClosedDay(db, client, Date.now(), yesterday)).status, 'complete');
+  const corrected = await readClosedAnalyticsSnapshot(db.path, Date.now());
+  assert.equal(corrected.rows.at(-1).revenue, 0);
+  assert.equal(corrected.rows.at(-1).orders, 0);
+  db.db.prepare("UPDATE sync_log SET at=? WHERE kind='dashboard_sales_job'").run(new Date(now - 3601000).toISOString());
+  await assert.rejects(() => syncOneClosedDay(db, () => ({
+    post: async () => { throw Error('fixture outage'); }
+  }), Date.now(), yesterday), /DASHBOARD_SALES_SYNC_FAILED/);
+  assert.deepEqual(await readClosedAnalyticsSnapshot(db.path, Date.now()), corrected);
+
 }));
 
 test('collection failure leaves the period missing and persists cooldown', () => withStore(async db => {
