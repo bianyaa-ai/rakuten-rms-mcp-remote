@@ -1,0 +1,27 @@
+name: Dashboard sales checks
+on:
+  push:
+    branches: [feature/dashboard-sales-readonly-20261224]
+    paths:
+      - .github/workflows/dashboard-sales-check.yml
+      - 'src/dashboard-sales*.ts'
+      - 'src/analytics/**'
+      - 'tests/dashboard-sales*.node.mjs'
+      - package-lock.json
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: node --test tests/dashboard-sales*.node.mjs
+      - run: npm test
