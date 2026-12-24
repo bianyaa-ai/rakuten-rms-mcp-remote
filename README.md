@@ -228,3 +228,7 @@ npm run build
 ## License
 
 MIT
+
+## ヤマト運輸の配送追跡
+
+読み取り専用の `rms_track_shipments` で、ヤマト運輸の送り状番号から配送状況と配達完了日時を照会できます。既定では無効です。[環境変数、モックテスト、本番接続前の確認](docs/yamato-tracking.md)を参照してください。

@@ -1,24 +1,30 @@
-import {normalizeTracking, type TrackingResult} from "./yamato-tracking-core.js";
+import type { TrackingResult } from './yamato-tracking-core.js';
+
+const MINUTE = 60_000;
+
 export class TrackingCache {
-  private entries = new Map<string,{value:TrackingResult; expires:number}>();
-  constructor(private readonly now=()=>Date.now(), private readonly maxEntries=1000) {}
-  get(number:string):TrackingResult|undefined {
-    const key=normalizeTracking(number);
-    const entry=this.entries.get(key);
-    if(!entry) return;
-    if(entry.expires<=this.now()){this.entries.delete(key);return;}
-    return {...entry.value};
+  private readonly entries = new Map<string, { value: TrackingResult; expires: number }>();
+
+  constructor(private readonly now = Date.now, private readonly maxEntries = 1000) {}
+
+  get(number: string): TrackingResult | undefined {
+    const entry = this.entries.get(number);
+    if (!entry) return;
+    this.entries.delete(number);
+    if (entry.expires <= this.now()) return;
+    this.entries.set(number, entry);
+    return { ...structuredClone(entry.value), cached: true };
   }
-  put(value:TrackingResult):void {
-    if(value.status==="error") return;
-    const key=normalizeTracking(value.number);
-    const ttl=value.status==="delivered"?24*60*60*1000:30*60*1000;
-    this.entries.delete(key);
-    this.entries.set(key,{value:{...value,number:key},expires:this.now()+ttl});
-    while(this.entries.size>this.maxEntries){
-      const first=this.entries.keys().next();
-      if(first.done) break;
-      this.entries.delete(first.value);
+
+  put(value: TrackingResult): void {
+    const number = value.tracking_number;
+    if (!number || (value.error && value.status !== 'not_found')) return;
+    const ttl = value.status === 'delivered' ? 1440 : value.status === 'not_found' ? 60 : 30;
+    this.entries.delete(number);
+    this.entries.set(number, { value: structuredClone(value), expires: this.now() + ttl * MINUTE });
+    if (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next();
+      if (!oldest.done) this.entries.delete(oldest.value);
     }
   }
 }
