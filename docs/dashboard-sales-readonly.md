@@ -65,3 +65,12 @@ feature/analytics-v3 c03264175912 は main 比 16 ahead / 78 behind。分析登�
 
 ### Linuxの検証結果
 同期実装コミット 49f88afd3bf6 を GitHub Actions の標準 Ubuntu ランナーと Node 22 で検証。依存関係の導入、型検査、ビルド、売上関連62件、既存回帰633件がすべて成功。Windowsで失敗した6件を含む商品名予約11件も合格。[実行記録](https://github.com/bianyaa-ai/rakuten-rms-mcp-remote/actions/runs/51515605697)
+
+### RMSアプリとの対応と会社内照合
+
+IWISS TOOLs 楽天市場店はRMS WEB SERVICE申込済み。楽天公式のサービス一覧では無料と案内。店舗担当者が Contents-MCP の rpay.order.searchOrder と rpay.order.getOrder が利用中であることを確認した。本番MCPの contents_health と Railway の変数名から、会社サーバーに楽天API用の2変数が設定済みであることを確認。稼働ソースではコンテンツと受注で共用される。認証情報の設定元となるRMSアプリ名は、変数名とヘルスチェックからは確認できない。会社の既存の資格情報台帳または反映記録で、対象サービス・本番環境・店舗・RMSアプリの対応を確認する。結果としてアプリ名と一致・不一致だけを共有し、値・末尾・画面キャプチャは共有しない。台帳確認が済むまでは受注APIによる実売上取得を保留する。
+
+公式 getOrder 仕様では受注管理の総合計（税込）は totalPrice から couponAllTotalPrice を引き、deliveryPrice・paymentCharge・additionalFeeOccurAmountToUser を加算する。既存分析は totalPrice を合算する。R-Karte の売上定義と確定時点を確認してから照合する。定義が違う場合は両系列を保持する。
+[公式 searchOrder](https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/common/1-1_service_index/rakutenpayorderapi/searchorder) · [公式 getOrder](https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/common/1-1_service_index/rakutenpayorderapi/getorder)
+
+承認済みの会社端末で、同一店舗・JST・同一締め時点の集計だけを用意する。それぞれのJSONは shop を IWISS TOOLS、timezone を Asia/Tokyo、source を RMS側は rms-final、分析側は rms-analytics-closed-v1 とし、rows は date と整数円の revenue のみに正規化する。金額の出所、集計定義、締め時点は会社内の検証記録に残す。月初から比較日までを渡し、売上が確認できなかった日には行を作らない。node scripts/compare-dashboard-sales.mjs RMS側.json 分析側.json YYYY-MM-DD は最終日と日別差額、両者の期間累計を表示する。差額は分析側からRMS側を引いた値。未取得日は null で扱い、欠損のある系列の累計と差額も未取得とする。出力はローカルで確認し、認証情報や注文データを入力しない。
