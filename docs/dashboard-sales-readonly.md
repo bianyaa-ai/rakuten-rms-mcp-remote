@@ -62,3 +62,6 @@ feature/analytics-v3 c03264175912 は main 比 16 ahead / 78 behind。分析登�
 楽天の[出店プランと費用](https://www.rakuten.co.jp/ec/plan/)および[R-Karteの売上分析](https://www.rakuten.co.jp/ec/environment/service/analysis/)を確認。個別のAPI契約、増分料金、店舗ごとのAPI権限・取得制限、認証後のAPI仕様は確認できていない。会社運用担当が[店舗向けRMS WEB SERVICE](https://webservice.rms.rakuten.co.jp/)にある利用設定・仕様と店舗契約を照合し、費用なしと会社の許可範囲を確認した段階でのみ実売上を取得する。
 
 同一店舗・同一JST閉日・同一締め時点で、RMSの確定日別売上と、受注APIの状態100〜700の totalPrice 合計を別系列で突き合わせる。前日値を照合してから、月初から前日までの日別を比較し、欠損がない月だけ累計差を確認する。現行APIは月初に前月末のみを返す。税込・送料・ショップ負担と楽天負担の割引・ポイント・キャンセル・返品の差異を楽天の公式仕様と確定レポート上で確認する。実数と資格情報は会社承認済みの領域に留める。
+
+### Linuxの検証結果
+同期実装コミット 49f88afd3bf6 を GitHub Actions の標準 Ubuntu ランナーと Node 22 で検証。依存関係の導入、型検査、ビルド、売上関連62件、既存回帰633件がすべて成功。Windowsで失敗した6件を含む商品名予約11件も合格。[実行記録](https://github.com/bianyaa-ai/rakuten-rms-mcp-remote/actions/runs/51515605697)
