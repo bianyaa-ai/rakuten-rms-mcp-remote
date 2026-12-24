@@ -23,3 +23,7 @@ src/dashboard-sales-producer.ts とCLIを追加。既存rms_daily_salesの集計
 入力JSONは source=rms_daily_sales, shop=IWISS TOOLS, timezone=Asia/Tokyo, definitionId=rms-daily-totalprice-v1（案）, coverageComplete=true, periodStart/periodEnd, fetchedAt（元の取得時刻）, coverage=[{date,orders},...], markdown（元のレポート本文）。coverageは全対象日を含む。個人情報・注文番号は入力しない。reportとcoverageは同じ店舗・期間・定義・取得時点で確認すること。実際の生成元は未確定。会社許可済みの入力ファイルを管理者が指定し、定義照合後にのみ有効化する。
 DASHBOARD_SALES_PRODUCER_ENABLED=true / DASHBOARD_SALES_PRODUCER_INPUT_PATH（会社承認済みの絶対パス） / DASHBOARD_SALES_SNAPSHOT_PATH / DASHBOARD_SALES_DEFINITION_ID。初期無効。依存導入済み環境で npm run build 後 node dist/dashboard-sales-producer-cli.js を1回実行する構成。自動起動・外部通信・スケジューラ・RMS API直接呼出は追加していない。既存の承認済み集計生成プロセスに組み込む想定。保存先の権限管理と永続性は別途確認。実データ、設定、デプロイ変更なし。
 Linux Node22.16.0、TypeScript5.8.3 strictで新規モジュール3ファイルをコンパイル、Node実行39/39合格（前回19＋変換/保存20）。node --test tests/dashboard-sales.node.mjs tests/dashboard-sales-producer.node.mjs。全体ビルド・Express統合・会社実売上・Windows実機・外部費用・取得元の権限は未確認。取得元の確定と費用/データ許可がないため有効化しない。
+
+
+### 既存分析ブランチの再利用候補
+feature/analytics-v3 は main に対して16コミット先行・78コミット遅れ（今回照合時）。既存の collectDay は注文日・状態100〜700・totalPriceの集計、検索ページ件数・注文詳細一致・再検索、SQLite shop_day の件数/日付/取得日時を実装している。analytics_get_daily_sales は日付別集計と欠損日を返すが、ブランチ未統合で稼働状況未確認、collectDay は当日・将来日を拒否する。現行Windows契約（当月全日と当日、60分鮮度）にはそのまま接続できない。閉じた日の集計元の有力候補として保留。既存ブランチは編集・マージせず、会社管理者が実稼働、取得権限、個人情報範囲、保存先、費用、訂正/キャンセル反映周期を確認してから差分利用を検討する。受注詳細を不要に再取得する新処理は追加しない。
