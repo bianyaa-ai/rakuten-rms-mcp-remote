@@ -41,3 +41,29 @@ rpp_get_morning_summary の collectionPlan で、昨日、昨日までの直近7
 保持案は日次に必要な3期間の最新版と直近の復旧用世代を残し、月次確定値を保護する方式。保持日数は実測ファイルサイズと、帰属再評価に必要な期間を確認して決める。上限前に承認済みの保管先へのコピーとハッシュ照合を行い、その後に承認済み対象だけを整理する。整理・削除およびボリューム追加はこの手順では実行しない。
 
 復元時は取り込みを止め、Railwayの既存ボリュームまたは承認済みバックアップから対象のハッシュ名JSONをストレージ管理者が復元する。対象店舗の一致、rpp_data_status の件数・期間、完全一致期間の rpp_get_summary を確認してから取り込みを再開する。Railwayのバックアップ機能を新たに使う場合は、料金を先に確認する。
+
+## 2026年12月1日〜23日の初回移行
+
+許可範囲が未確認の間は、担当者がRMSの公式画面から取得する。商品別・キーワード別の期間を固定し、同じ店舗の設定3種類を「取得した日時」の観測値として扱う。設定CSVを過去の期間設定とはみなさない。対象期間と完了時刻を確認できる履歴は再利用する。
+
+5ファイルを外部同期されない同じ会社承認済みのフォルダーに残し、以下の形式の manifest.json を同じ場所に置く。shop はRMS画面で照合した店舗名、acquiredAt は取得完了時の実時刻、sourceExportedAt は各ファイルのRMS履歴に出た実時刻をJSTオフセット付きISO形式で指定する。ZIP/CSVを手元で展開・再保存する必要はない。日付以外を含めてファイルが違う場合は保存しない。
+
+| 項目 | キー |
+|---|---|
+| 店舗 | shop |
+| 取得日時 | acquiredAt |
+| 集計期間 | period.start / period.end |
+| ファイル名 | files.item_report / keyword_report / item_settings / keyword_settings / exclusion_list |
+| それぞれの履歴時刻 | sourceExportedAt.item_report / keyword_report / item_settings / keyword_settings / exclusion_list |
+
+管理者は依存を用意する。ルートで npm ci、ローカルヘルパーでは package-lock 未管理のため npm install --prefix local-tools/rpp-browser --no-package-lock を使う。Windowsで local-tools/rpp-browser/Import-RPP-Snapshot.cmd を開き、manifest.json を選択する。5ファイルのローカル検証が通ったあと、送信確認画面に店舗・期間が表示される。初回のみ取り込み専用の既存トークンをローカルのマスク入力に入れる。DPAPI CurrentUserで保存し、以後は同じWindowsユーザーで選択と確認だけで送信できる。保存先は既存Railwayの /rpp/snapshots。既存の取り込み経路が稼働していれば、今回のPRのマージを待たずに初回転送できる。
+
+送信前の数値照合に CLI の --manual --dry-run を使う。送信後に rpp_data_status と完全一致期間の rpp_get_summary を取り、日付・取得時刻、両帰属窓の費用・売上・クリック・注文・ROAS・平均CPC・CVR、設定時刻と設定CPCを照合する。rms_get_rpp_budget の成功時だけ当月予算と消化率を出す。欠損・ゼロ・暫定値を分ける。通信結果が不明なら保存結果を先に確認し、再送する場合は同じマニフェストを使用する。
+
+## ダッシュボード接続
+
+追加候補の GET /dashboard/rpp は既定で無効。既存 /dashboard/sales のルート、売上専用認証、保存領域とは独立している。承認後、既存サービスの DASHBOARD_RPP_ENABLED=1 と DASHBOARD_RPP_TOKEN_SHA256 に新しいRPP表示専用資格情報のSHA-256を設定する。平文は登録せず、Windowsではマスク入力とDPAPIを利用する。既存トークンは変更しない。資格情報形式は rppd1_ に32バイト乱数のbase64urlを連結したもの。レスポンスは保存済みの3期間の広告集計、最後に確認した当月予算、消化率、Worker通信、容量に限定する。更新操作からRMSを呼ばない。予算観測は明示した読み取りが成功したときだけ更新され、同月の24時間以内の値を取得時刻付きで表示する。
+
+ローカルの楽天RMSダッシュボード作業コピーでは Refresh-RPP-Dashboard.cmd --configure に表示専用トークンを一度入力する。通常は Refresh-RPP-Dashboard.cmd でRailwayの集計をローカル data に更新し、ダッシュボードの「保存済みの表示を更新」で読み込む。通信失敗時は前回の正常集計を保全して警告を表示する。定期実行タスクは登録していない。
+
+反映の承認はまとめて行う。対象はPR #48のマージ、既存Railwayへのデプロイ、RPP表示専用設定の有効化、Windowsログオン起動・8:00取得の本番タスク登録。8:00取得は楽天の許可と実機検証を先行させる。保持・削除は別途承認とし、500 MBの既存ボリュームとアプリ上限を監視する。

@@ -5,7 +5,7 @@ import type { Success } from "./history.js";
 import type { Kind } from "./verify.js";
 
 export const SNAPSHOT_UPLOAD_LIMIT = 32 * 1024 * 1024;
-const SHOP = "IWISS TOOLs 楽天市場店";
+export const RPP_SHOP = "IWISS TOOLs 楽天市場店";
 const ENDPOINT = "https://rakuten-rms-mcp-remote-production-d136cebe.up.railway.app/rpp/snapshots";
 
 export function jstReportPeriod(mode: string, now = new Date()): SnapshotInput["period"] {
@@ -40,7 +40,7 @@ export function uploadToken() {
 }
 
 export async function uploadSnapshot(input: SnapshotInput, token: string, request = fetch) {
-  const verified = prepareSnapshot(input, SHOP);
+  const verified = prepareSnapshot(input, RPP_SHOP);
   const body = JSON.stringify(input);
   if (Buffer.byteLength(body) > SNAPSHOT_UPLOAD_LIMIT) throw new Error("payload_too_large");
   const response = await request(ENDPOINT, {

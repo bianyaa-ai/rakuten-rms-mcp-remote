@@ -1,3 +1,4 @@
+import { mountRppDashboard } from "./rpp/dashboard.js";
 import { mountPointBridge } from './store-point/bridge.js';
 import { mountBudgetBridge } from './rpp/budget-bridge.js';
 import { mountSnapshotIngest } from './rpp/snapshot-ingest.js';
@@ -92,6 +93,7 @@ export function buildApp() {
   app.post('/oauth/token', tokenEndpoint);
 
   mountSnapshotIngest(app);
+  mountRppDashboard(app);
   mountBudgetBridge(app);
   mountPointBridge(app);
   const mcpHandler = createMcpHandler(createUnifiedServer);

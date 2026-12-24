@@ -129,6 +129,20 @@ describe("RPP cloud snapshot (synthetic only)",()=>{
       requestedPeriods: [{ start: "2026-12-01", end: "2026-12-01" }, { start: "2026-11-25", end: "2026-12-01" }]
     });
   });
+  it("retains changed attribution data exported later for the same period", async () => {
+    const input = capture();
+    await ingestSnapshot(config(), input, now);
+    input.acquiredAt = "2026-11-29T13:00:00+09:00";
+    input.files.item_report.sourceExportedAt = "2026-11-29T12:05:00+09:00";
+    input.files.item_report.csvText = input.files.item_report.csvText.replace("09:01:14", "12:00:00");
+    input.files.keyword_report.sourceExportedAt = "2026-11-29T12:06:00+09:00";
+    input.files.keyword_report.csvText = input.files.keyword_report.csvText.replace("09:01:14", "12:01:00");
+    expect(await ingestSnapshot(config(), input, now)).toMatchObject({ duplicate: false });
+    const status = await dataStatus(config(), now);
+    expect(status).toMatchObject({ snapshotCount: 2,
+      latest: { period: PERIOD, attribution: [{ windows: { hours12: { complete: true } } }, expect.any(Object)] }
+    });
+  });
   it("requires explicit activation and a strong separate upload token",()=>{
     expect(snapshotConfig({})).toBeNull();
     expect(snapshotConfig({RPP_SNAPSHOT_ENABLED:"1",RPP_SNAPSHOT_SHOP:shop})).toEqual({root:"/data/rpp/snapshots",shop});
