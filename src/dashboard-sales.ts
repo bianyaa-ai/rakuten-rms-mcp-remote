@@ -2,9 +2,10 @@
 import { createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { open, rename, unlink } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import { CLOSED_DEFINITION, validateClosedSnapshot, readClosedAnalyticsSnapshot } from './dashboard-sales-analytics.js';
 
 type Env = Record<string, string | undefined>;
-type Row = { date: string; revenue: number; orders: number };
+type Row = { date: string; revenue: number; orders: number; sourceAt?: string };
 type Snapshot = { source: 'rakuten-rms'; shop: 'IWISS TOOLS'; timezone: 'Asia/Tokyo'; definitionId: string; fetchedAt: string; rows: Row[] };
 type RequestLike = { method: string; originalUrl: string; headers: { authorization?: string | string[] } };
 type ResponseLike = { setHeader(name: string, value: string): unknown; status(code: number): ResponseLike; json(value: unknown): unknown };
@@ -22,6 +23,7 @@ function dateRange(now: number): string[] {
   return Array.from({ length: (end - start) / DAY + 1 }, (_, i) => new Date(start + i * DAY).toISOString().slice(0, 10));
 }
 export function validateAggregate(value: unknown, definition: string, now: number): Snapshot {
+  if (definition === CLOSED_DEFINITION) return validateClosedSnapshot(value, now);
   const x = record(value);
   if (x.source !== 'rakuten-rms' || x.shop !== 'IWISS TOOLS' || x.timezone !== 'Asia/Tokyo' || x.definitionId !== definition || x.complete !== true) throw Error('unverified source or coverage');
   if (typeof x.fetchedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(x.fetchedAt)) throw Error('invalid timestamp');
@@ -64,7 +66,9 @@ export function createDashboardSalesHandler(env: Env = process.env, load: (path:
     if (req.method !== 'GET') { res.setHeader('Allow', 'GET'); reply(405, { error: 'method_not_allowed' }); return; }
     const hash = env.DASHBOARD_SALES_TOKEN_SHA256 ?? '';
     const definition = env.DASHBOARD_SALES_DEFINITION_ID ?? '';
-    const path = env.DASHBOARD_SALES_SNAPSHOT_PATH ?? '';
+    const closed = definition === CLOSED_DEFINITION;
+    const path = (closed ? env.DASHBOARD_SALES_ANALYTICS_DB_PATH : env.DASHBOARD_SALES_SNAPSHOT_PATH) ?? '';
+    if (closed && env.DASHBOARD_SALES_ANALYTICS_SHOP !== 'IWISS TOOLS') { reply(503, { error: 'not_configured' }); return; }
     if (env.DASHBOARD_SALES_ENABLED !== 'true' || !/^[a-f0-9]{64}$/.test(hash) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition) || !isAbsolute(path) || ['RMS_MCP_API_KEY', 'POINT_BRIDGE_TOKEN', 'RPP_BUDGET_BRIDGE_TOKEN', 'RPP_SNAPSHOT_INGEST_TOKEN'].some(name => { const token = env[name]; return Boolean(token && [token, token.trim()].some(v => digest(v).toString('hex') === hash)); })) { reply(503, { error: 'not_configured' }); return; }
     const auth = req.headers.authorization;
     if (typeof auth !== 'string' || !/^Bearer nds1_[A-Za-z0-9_-]{43}$/.test(auth) || !timingSafeEqual(digest(auth.slice(7)), Buffer.from(hash, 'hex'))) { reply(401, { error: 'unauthorized' }); return; }
@@ -75,7 +79,7 @@ export function createDashboardSalesHandler(env: Env = process.env, load: (path:
       else {
         if (pending && pending.key !== key) { reply(503, { error: 'snapshot_unavailable' }); return; }
         if (!pending) {
-          const task = Promise.resolve().then(() => load(path));
+          const task = Promise.resolve().then(() => closed ? readClosedAnalyticsSnapshot(path, clock()) : load(path));
           pending = { key, task };
         }
         const task = pending.task;
@@ -94,7 +98,7 @@ export function createDashboardSalesHandler(env: Env = process.env, load: (path:
 
 /** Publish only an approved complete daily aggregate. No RMS requests here. */
 export async function publishDashboardSalesAggregate(input: unknown, path: string, definition: string, now = Date.now()): Promise<void> {
-  if (!isAbsolute(path) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition)) throw Error('invalid publication configuration');
+  if (definition === CLOSED_DEFINITION || !isAbsolute(path) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition)) throw Error('invalid publication configuration');
   const clean = validateAggregate(input, definition, now);
   const lockPath = path + '.lock';
   const lock = await open(lockPath, 'wx', 0o600);

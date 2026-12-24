@@ -1,0 +1,66 @@
+// Read only the existing analytics shop_day aggregate. Never read order details or call RMS.
+import { lstat, realpath } from 'node:fs/promises';
+import { basename, isAbsolute, resolve } from 'node:path';
+export const CLOSED_DEFINITION = 'rms-analytics-closed-v1';
+const DAY = 86400000;
+const JST = 9 * 3600000;
+function object(x: unknown): Record<string, unknown> {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) throw Error('invalid aggregate');
+  return x as Record<string, unknown>;
+}
+function integer(x: unknown): number {
+  if (typeof x !== 'number' || !Number.isSafeInteger(x) || x < 0) throw Error('invalid aggregate integer');
+  return x;
+}
+function timestamp(x: unknown): number {
+  if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(x)) throw Error('invalid timestamp');
+  const ms = Date.parse(x);
+  if (!Number.isFinite(ms)) throw Error('invalid timestamp');
+  return ms;
+}
+export function closedDates(now: number): string[] {
+  const today = new Date(now + JST).toISOString().slice(0, 10);
+  const end = Date.parse(today) - DAY;
+  const start = today.endsWith('-01') ? end : Date.parse(today.slice(0, 7) + '-01');
+  return Array.from({ length: (end - start) / DAY + 1 }, (_, i) => new Date(start + i * DAY).toISOString().slice(0, 10));
+}
+export function validateClosedSnapshot(value: unknown, now: number) {
+  const x = object(value), dates = closedDates(now);
+  if (x.source !== 'rakuten-rms' || x.shop !== 'IWISS TOOLS' || x.timezone !== 'Asia/Tokyo' || x.definitionId !== CLOSED_DEFINITION || x.complete !== true || !Array.isArray(x.rows) || x.rows.length !== dates.length) throw Error('incomplete closed period');
+  const seen = new Map<string, { date: string; revenue: number; orders: number; sourceAt: string }>();
+  for (const raw of x.rows) {
+    const r = object(raw);
+    if (typeof r.date !== 'string' || !dates.includes(r.date) || seen.has(r.date)) throw Error('invalid date coverage');
+    const revenue = integer(r.revenue), orders = integer(r.orders), stamp = timestamp(r.sourceAt);
+    if ((!orders && revenue !== 0) || stamp < Date.parse(r.date) + DAY - JST || stamp > now + 60000) throw Error('invalid closed day');
+    seen.set(r.date, { date: r.date, revenue, orders, sourceAt: new Date(stamp).toISOString() });
+  }
+  const rows = dates.map(d => seen.get(d)!);
+  const newest = Math.max(...rows.map(r => Date.parse(r.sourceAt)));
+  if (timestamp(x.fetchedAt) !== newest) throw Error('aggregate timestamp mismatch');
+  return { source: 'rakuten-rms' as const, shop: 'IWISS TOOLS' as const, timezone: 'Asia/Tokyo' as const, definitionId: CLOSED_DEFINITION, fetchedAt: new Date(newest).toISOString(), rows };
+}
+export async function readClosedAnalyticsSnapshot(path: string, now: number) {
+  if (!isAbsolute(path) || basename(path) !== 'rakuten.sqlite' || await realpath(path) !== resolve(path)) throw Error('unsafe analytics path');
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 350_000_000) throw Error('invalid analytics file');
+  // Dynamic import: older Node runtimes keep existing routes usable when feature is disabled.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=1000;');
+    if (db.prepare('PRAGMA user_version').get()?.user_version !== 1) throw Error('unsupported analytics schema');
+    const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('shop_day','sync_log')").all();
+    if (tables.length !== 2) throw Error('analytics tables missing');
+    const dates = closedDates(now);
+    const result = db.prepare("SELECT s.day, s.orders, s.total, s.searched, s.excluded, s.source_at, EXISTS (SELECT 1 FROM sync_log l WHERE l.day=s.day AND l.kind='sales' AND l.status='complete' AND l.at>=s.source_at) AS confirmed FROM shop_day s WHERE s.day BETWEEN ? AND ? ORDER BY s.day").all(dates[0], dates[dates.length - 1]);
+    const rows = result.map(r => {
+      const orders = integer(r.orders), excluded = integer(r.excluded), searched = integer(r.searched);
+      if (integer(orders + excluded) !== searched || r.confirmed !== 1) throw Error('incomplete collection');
+      return { date: r.day, revenue: r.total, orders, sourceAt: r.source_at };
+    });
+    const newest = Math.max(...rows.map(r => timestamp(r.sourceAt)));
+    const snapshot = validateClosedSnapshot({ source:'rakuten-rms', shop:'IWISS TOOLS', timezone:'Asia/Tokyo', definitionId:CLOSED_DEFINITION, fetchedAt:new Date(newest).toISOString(), complete:true, rows }, now);
+    return { ...snapshot, complete: true };
+  } finally { db.close(); }
+}

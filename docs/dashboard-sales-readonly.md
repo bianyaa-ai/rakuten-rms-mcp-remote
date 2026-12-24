@@ -27,3 +27,9 @@ Linux Node22.16.0、TypeScript5.8.3 strictで新規モジュール3ファイル�
 
 ### 既存分析ブランチの再利用候補
 feature/analytics-v3 は main に対して16コミット先行・78コミット遅れ（今回照合時）。既存の collectDay は注文日・状態100〜700・totalPriceの集計、検索ページ件数・注文詳細一致・再検索、SQLite shop_day の件数/日付/取得日時を実装している。analytics_get_daily_sales は日付別集計と欠損日を返すが、ブランチ未統合で稼働状況未確認、collectDay は当日・将来日を拒否する。現行Windows契約（当月全日と当日、60分鮮度）にはそのまま接続できない。閉じた日の集計元の有力候補として保留。既存ブランチは編集・マージせず、会社管理者が実稼働、取得権限、個人情報範囲、保存先、費用、訂正/キャンセル反映周期を確認してから差分利用を検討する。受注詳細を不要に再取得する新処理は追加しない。
+
+
+## 既存分析DBとの直接読み取り連携（試作）
+専用定義 rms-analytics-closed-v1 を追加。既存 feature/analytics-v3 のスキーマ1（shop_day / sync_log）を再利用する。承認済み絶対パスの rakuten.sqlite を readOnly / query_only / trusted_schema=OFF で開き、売上日・注文数・total・searched・excluded・source_at と成功ログの有無だけを照会する。注文情報・SKU・クーポン詳細を読み取らない。DB改変・RMS通信なし。件数不一致・欠損・未完了ログ・不正時刻・不正金額・シンボリックリンク・スキーマ違いを拒否。対象はJST当月1日〜前日（1日は前月末のみ）。各日のsourceAtはその日が終了した後の取得日時。fetchedAtはその最大値（再読込時刻にしない）。当日売上は含めない。旧日のキャンセル訂正は元の分析DBの更新に従う。既存60分鮮度の当日含むファイル経路は維持。閉日経路は現在の前日までの完全性と取得元時刻で判定し、1時間以上前の正常閉日データを単純に失敗扱いしない。閉日経路を汎用ファイル発行関数から生成することは禁止。
+追加設定名 DASHBOARD_SALES_ANALYTICS_SHOP（IWISS TOOLS）と DASHBOARD_SALES_ANALYTICS_DB_PATH（会社管理者が検証した絶対パス）。既存DASHBOARD_SALES_ENABLED、専用認証、DASHBOARD_SALES_DEFINITION_IDが必要。既定無効。DBに店舗IDがないため設定だけで店舗の実在を証明しない。会社管理者が店舗・DB配置・同期完了・更新/訂正周期・アクセス権・費用と数値定義を確認する。Node22のnode:sqliteが必要、動的ロード。既存分析ブランチを変更・マージしない。分析DBの稼働/実データ/同期は未確認。Windows側は閉日定義とsourceAtへの対応が別途必要。
+架空SQLite実ファイルで実行。Node22.16.0 / TypeScript5.8.3で対象4モジュールをstrictコンパイル。Nodeテスト56/56合格（従来39＋17、読み取り前後のDBバイト一致、欠損、権限・データ不正、月境界、認証付きハンドラー等）。Express全体/実RMS/Windows未検証。追加課金・本番設定・同期実行・デプロイなし。
