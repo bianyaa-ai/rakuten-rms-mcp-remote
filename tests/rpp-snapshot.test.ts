@@ -50,6 +50,30 @@ describe("RPP cloud snapshot (synthetic only)",()=>{
     expect(()=>prepareSnapshot(period,shop,now)).toThrow("report_type_or_period_mismatch");
     expect(()=>prepareSnapshot(capture(),shop,new Date("2026-11-28T00:00:00Z"))).toThrow("future_acquisition");
   });
+  it("preserves history and CSV timestamps when reports finish 4 and 6 seconds later",()=>{
+    const input=capture();
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:10+09:00";
+    input.files.keyword_report.sourceExportedAt="2026-11-29T09:01:08+09:00";
+    const snapshot=prepareSnapshot(input,shop,now);
+    expect(snapshot.payload.files.item_report.sourceExportedAt).toBe("2026-11-29T00:01:10.000Z");
+    expect(snapshot.payload.files.keyword_report.sourceExportedAt).toBe("2026-11-29T00:01:08.000Z");
+    expect(snapshot.reports.map(r=>r.reportExportedAt)).toEqual([
+      "2026-11-29T00:01:14.000Z","2026-11-29T00:01:14.000Z"
+    ]);
+  });
+  it("accepts exactly 10 seconds after the history timestamp but rejects larger gaps",()=>{
+    const input=capture();
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:04+09:00";
+    expect(prepareSnapshot(input,shop,now).reports[0].reportExportedAt).toBe("2026-11-29T00:01:14.000Z");
+    input.files.item_report.sourceExportedAt="2026-11-29T09:01:03.999+09:00";
+    expect(()=>prepareSnapshot(input,shop,now)).toThrow("report_export_after_history:item_report");
+  });
+  it("rejects a report after acquisition even within the history tolerance",()=>{
+    const input=capture();
+    input.acquiredAt="2026-11-29T09:01:13+09:00";
+    for(const kind of SNAPSHOT_KINDS) input.files[kind].sourceExportedAt="2026-11-29T09:01:08+09:00";
+    expect(()=>prepareSnapshot(input,shop,now)).toThrow("report_export_after_acquisition:item_report");
+  });
   it("rejects exports before the full period ends and timestamps after capture",()=>{
     const a=capture(); a.files.item_report.csvText=a.files.item_report.csvText.replace("2026-11-29 09:01:14","2026-11-28 09:01:14");
     expect(()=>prepareSnapshot(a,shop,now)).toThrow("report_export_before_period_end");
