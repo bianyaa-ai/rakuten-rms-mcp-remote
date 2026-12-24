@@ -10,6 +10,8 @@ import { loadCurrentSettings } from "./settings.js";
 import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary,
   type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
 
+import { candidateDefaults, classifyCandidate } from "./snapshot-candidates.js";
+
 export interface SnapshotConfig { root: string; shop: string }
 export const MAX_SNAPSHOTS = 32;
 export const MAX_CATALOGUE_BYTES = 64 * 1024 * 1024;
@@ -107,4 +109,24 @@ export async function querySettings(config: SnapshotConfig, view:"items"|"keywor
     [...settings.data.exclusionList.keys()].map(productId=>({productId}));
   return {ok:true,readOnly:true,view,metadata:snapshotMeta(s,now),total:rows.length,offset,limit,
     rows:rows.slice(offset,offset+limit),nextOffset:offset+limit<rows.length?offset+limit:null};
+}
+
+export async function queryCandidates(config: SnapshotConfig, query: {
+  period: SnapshotInput["period"]; view: "item_report" | "keyword_report";
+  offset: number; limit: number; rules?: typeof candidateDefaults
+}, now = new Date()) {
+  const result = await querySnapshot(config, query, now);
+  if (!("groups" in result) || !result.groups) return result;
+  const rules = query.rules ?? candidateDefaults;
+  return {
+    ok: result.ok, view: query.view, metadata: result.metadata, nextOffset: result.nextOffset,
+    attributionComplete: result.attributionComplete, rules,
+    candidates: result.groups.map(group => ({
+      productId: group.itemKey ?? null, keyword: group.keyword ?? null, cost: group.cost,
+      clicks: group.clicks, orders720h: group.orders, sales720h: group.sales, roas720h: group.roasPercent,
+      observedCpc: group.avgCpc, configuredCpc: null,
+      availableUnits: null, marginPercent: null, priorityProduct: null, newProduct: null,
+      recommendation: classifyCandidate(group, result.attributionComplete === true, rules)
+    }))
+  };
 }

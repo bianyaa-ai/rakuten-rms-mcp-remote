@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core';
 import { createInterface } from 'node:readline/promises';
 import { campaignBudgetSession } from './campaign-budget.js';
+import { pollBudgetBridge } from './worker-poll.js';
 import { operateBudget } from './budget.js';
 const base=process.env.RPP_BRIDGE_URL;
 const token=process.env.RPP_BUDGET_BRIDGE_TOKEN;
@@ -25,7 +26,7 @@ try {
  console.log(JSON.stringify(initial));
  const post=(path:string,body:unknown)=>fetch(base+'/rpp/budget-worker/'+path,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(10000)});
  while(true){
-   const poll=await post('poll',{});
+   const poll=await pollBudgetBridge(() => post('poll',{}), status => console.error('Budget poll unavailable:', status));
    if(poll.status===204){await new Promise(r=>setTimeout(r,1500));continue;}
    if(!poll.ok) throw new Error('Worker connection failed '+poll.status);
    const job=await poll.json() as {id:string;expiresAt:number;change?:{expectedBudget:number;targetBudget:number;ceiling:number}};

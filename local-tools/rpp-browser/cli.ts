@@ -47,6 +47,7 @@ import { preflight, runHistoryDownload, type HistoryAdapter, type PageSnapshot }
 import { captureManifest } from "./capture-manifest.js";
 import { ingestManifest } from "./manifest.js";
 import { INSPECT_JS, resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
+import { jstReportPeriod, snapshotFromCapture, SNAPSHOT_UPLOAD_LIMIT, uploadSnapshot, uploadToken } from "./upload.js";
 import { KINDS, type Kind } from "./verify.js";
 
 const arg = (name: string): string | undefined => {
@@ -145,12 +146,22 @@ async function main() {
   const configPath = arg("config");
   let cfg: BatchInput | null = null;
   if (configPath) cfg = JSON.parse(await readFile(configPath, "utf8")) as BatchInput;
+  const send = flag("upload-snapshot");
+  const preset = arg("period-preset");
+  if (preset && (arg("period") || cfg?.period)) throw new Error("期間とプリセットは同時に指定できません");
+  const range = preset ? jstReportPeriod(preset) : undefined;
   const plan = buildPlan(
     cfg,
-    { shop: arg("shop"), period: arg("period"), out: arg("out"), navigation: arg("navigation"), kinds: arg("kinds"), at: argAll("at"), maxAgeMinutes: arg("max-age-minutes"), notBefore: arg("not-before"), notAfter: arg("not-after") },
+    { shop: arg("shop"), period: range ? `${range.start}:${range.end}` : arg("period"), out: arg("out"), navigation: arg("navigation"), kinds: arg("kinds"), at: argAll("at"), maxAgeMinutes: arg("max-age-minutes"), notBefore: arg("not-before"), notAfter: arg("not-after") },
     flag("analyze")
   );
   if ("error" in plan) throw new Error(plan.error);
+  if (send && (!flag("i-confirm-terms-checked") || flag("manifest") || flag("inspect-report-form") ||
+      flag("inventory-only") || plan.analyze || !plan.reportPeriod || plan.kinds.length !== KINDS.length))
+    throw new Error("--upload-snapshot requires terms confirmation, five kinds and a report period");
+  const token = send ? uploadToken() : undefined;
+  const captured = new Map<Kind, string>();
+  let captureBytes = 0;
   const out = resolve(plan.out ?? "./rpp-downloads");
   const manifestPath = arg("manifest");
   if (manifestPath) {
@@ -188,8 +199,14 @@ async function main() {
     const err = freshModeError(plan, { inventoryOnly: flag("inventory-only"), navigationFlag: arg("navigation") ?? cfg?.navigation });
     if (err) throw new Error(err);
   }
+  const save = send ? async (kind: Kind, text: string) => {
+    captureBytes += Buffer.byteLength(text);
+    if (captureBytes > SNAPSHOT_UPLOAD_LIMIT || captured.has(kind)) throw new Error("invalid_capture");
+    captured.set(kind, text);
+    return kind;
+  } : saver(out);
   // use a NEW output directory per run so old downloads are never mixed with new ones
-  for (const kind of plan.kinds) {
+  for (const kind of send ? [] : plan.kinds) {
     const exists = await access(join(out, `${kind}.csv`)).then(() => true, () => false);
     if (exists) throw new Error(`出力先に ${kind}.csv が既にあります。古いデータと混ざらないよう、新しい --out ディレクトリを指定してください: ${out}`);
   }
@@ -207,7 +224,7 @@ async function main() {
     const result = fresh
       ? await runFreshExports(adapter, {
           expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: flag("i-confirm-terms-checked"),
-          maxRunMinutes: maxRun ? Number(maxRun) : undefined, save: saver(out)
+          maxRunMinutes: maxRun ? Number(maxRun) : undefined, save
         })
       : await runHistoryDownload(adapter, {
       expectedShop: plan.shop,
@@ -218,8 +235,18 @@ async function main() {
       window: plan.window,
       termsConfirmed: flag("i-confirm-terms-checked"),
       inventoryOnly: flag("inventory-only"),
-      save: saver(out)
+      save
     });
+    if (token) {
+      if (!result.ok) {
+        console.error(JSON.stringify({ ok: false, stage: result.stage, reason: result.reason }));
+        process.exitCode = 2;
+        return;
+      }
+      const input = snapshotFromCapture(result, plan.shop, plan.reportPeriod, captured, new Date());
+      console.log(JSON.stringify(await uploadSnapshot(input, token)));
+      return;
+    }
     if (result.ok) {
       const capture = captureManifest(result, plan.shop, plan.reportPeriod, new Date());
       if (capture) await writeFile(join(out,"capture-manifest.json"), JSON.stringify(capture,null,2), {encoding:"utf8",mode:0o600,flag:"wx"});
