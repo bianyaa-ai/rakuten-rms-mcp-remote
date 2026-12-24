@@ -33,3 +33,17 @@ feature/analytics-v3 は main に対して16コミット先行・78コミット�
 専用定義 rms-analytics-closed-v1 を追加。既存 feature/analytics-v3 のスキーマ1（shop_day / sync_log）を再利用する。承認済み絶対パスの rakuten.sqlite を readOnly / query_only / trusted_schema=OFF で開き、売上日・注文数・total・searched・excluded・source_at と成功ログの有無だけを照会する。注文情報・SKU・クーポン詳細を読み取らない。DB改変・RMS通信なし。件数不一致・欠損・未完了ログ・不正時刻・不正金額・シンボリックリンク・スキーマ違いを拒否。対象はJST当月1日〜前日（1日は前月末のみ）。各日のsourceAtはその日が終了した後の取得日時。fetchedAtはその最大値（再読込時刻にしない）。当日売上は含めない。旧日のキャンセル訂正は元の分析DBの更新に従う。既存60分鮮度の当日含むファイル経路は維持。閉日経路は現在の前日までの完全性と取得元時刻で判定し、1時間以上前の正常閉日データを単純に失敗扱いしない。閉日経路を汎用ファイル発行関数から生成することは禁止。
 追加設定名 DASHBOARD_SALES_ANALYTICS_SHOP（IWISS TOOLS）と DASHBOARD_SALES_ANALYTICS_DB_PATH（会社管理者が検証した絶対パス）。既存DASHBOARD_SALES_ENABLED、専用認証、DASHBOARD_SALES_DEFINITION_IDが必要。既定無効。DBに店舗IDがないため設定だけで店舗の実在を証明しない。会社管理者が店舗・DB配置・同期完了・更新/訂正周期・アクセス権・費用と数値定義を確認する。Node22のnode:sqliteが必要、動的ロード。既存分析ブランチを変更・マージしない。分析DBの稼働/実データ/同期は未確認。Windows側は閉日定義とsourceAtへの対応が別途必要。
 架空SQLite実ファイルで実行。Node22.16.0 / TypeScript5.8.3で対象4モジュールをstrictコンパイル。Nodeテスト56/56合格（従来39＋17、読み取り前後のDBバイト一致、欠損、権限・データ不正、月境界、認証付きハンドラー等）。Express全体/実RMS/Windows未検証。追加課金・本番設定・同期実行・デプロイなし。
+
+## 2026-12-24 Windows隔離検証と反映条件
+
+確認時点の Railway は main 940807dbf08b のデプロイ成功、/data マウントあり、サービスの cron 未設定。分析・売上専用の変数名なし。GitHub の同コミットで確認したデプロイ状態は Railway のみ。Vercel の実稼働や外部ジョブの有無は未確定。ボリューム内の実ファイル・実数は未閲覧。
+feature/analytics-v3 c03264175912 は main 比 16 ahead / 78 behind。分析登録・同期に個別の有効化が必要で、日別同期は明示実行。稼働中 main にこの生成処理はない。既存ブランチの一括統合は禁止。既存の同期元があれば重複取得せず利用する。
+
+- 今回は日別の最後の sales ログを追記順で判定。不正時刻・未来・後続失敗で古い成功を採用しない。現行分析コードは成功時の記録のみで、未記録の失敗は判別できない。
+- Windows / Node 26.13.1 / TypeScript 5.9.3 で npm ci、npm run typecheck、npm run build 成功。ビルド後 node --test tests/dashboard-sales*.node.mjs で60/60。架空SQLite、実Expressのループバックで専用とMCPの相互拒否を確認。既存各ブリッジの本番認証は未検証。
+- npm test は627/633。変更対象外の tests/bulk-title.test.ts 単独でも6件失敗。src/bulk-title/jobs.ts のディレクトリ fsync が Windows で EPERM。永続化保証は変更しない。反映前に Linux / Node 22 で全件再検証する。
+
+### 本番前の確認と復旧
+1. 管理者が既存の /data/analytics/rakuten.sqlite の有無、対象店舗、読み取り権限、同期担当と費用を確認。承認後のみ読み取り専用で schema v1、shop_day と sync_log の対象期間・欠損・最終成功時刻を検証。DBの新規作成・コピーや手動同期は行わない。生成元がなければ既存 adapter/store の移植可否を別途審査。
+2. JST注文日、状態100〜700の totalPrice 合計、800/900除外は分析コード上の定義。税・送料・クーポン・ポイント・返品訂正はRMS日別確定値と別系列で比較。月初、明示ゼロ、訂正日も照合し差が解消するまで停止。
+3. 全テストと承認後にレビュー済み差分のみを反映。既定無効でデプロイし、専用認証と読取元の承認後に有効化。各ブリッジとの相互拒否、欠損時503、前回値保持を再確認。障害時は承認済み運用担当が専用経路を無効化し、必要なら直前の正常デプロイへ戻す。DB・共有認証は変更しない。

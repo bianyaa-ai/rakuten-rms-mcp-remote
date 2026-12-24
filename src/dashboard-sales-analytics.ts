@@ -15,7 +15,7 @@ function integer(x: unknown): number {
 function timestamp(x: unknown): number {
   if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(x)) throw Error('invalid timestamp');
   const ms = Date.parse(x);
-  if (!Number.isFinite(ms)) throw Error('invalid timestamp');
+  if (!Number.isFinite(ms) || new Date(x.slice(0, 10)).toISOString().slice(0, 10) !== x.slice(0, 10)) throw Error('invalid timestamp');
   return ms;
 }
 export function closedDates(now: number): string[] {
@@ -53,10 +53,20 @@ export async function readClosedAnalyticsSnapshot(path: string, now: number) {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('shop_day','sync_log')").all();
     if (tables.length !== 2) throw Error('analytics tables missing');
     const dates = closedDates(now);
-    const result = db.prepare("SELECT s.day, s.orders, s.total, s.searched, s.excluded, s.source_at, EXISTS (SELECT 1 FROM sync_log l WHERE l.day=s.day AND l.kind='sales' AND l.status='complete' AND l.at>=s.source_at) AS confirmed FROM shop_day s WHERE s.day BETWEEN ? AND ? ORDER BY s.day").all(dates[0], dates[dates.length - 1]);
+    // Check the latest sales attempt, including failed corrections.
+    const result = db.prepare(`
+      SELECT s.day, s.orders, s.total, s.searched, s.excluded, s.source_at,
+             l.status, l.at
+      FROM shop_day s LEFT JOIN sync_log l ON l.rowid = (
+        SELECT max(rowid) FROM sync_log WHERE day=s.day AND kind='sales'
+      )
+      WHERE s.day BETWEEN ? AND ? ORDER BY s.day
+    `).all(dates[0], dates[dates.length - 1]);
     const rows = result.map(r => {
       const orders = integer(r.orders), excluded = integer(r.excluded), searched = integer(r.searched);
-      if (integer(orders + excluded) !== searched || r.confirmed !== 1) throw Error('incomplete collection');
+      if (integer(orders + excluded) !== searched || r.status !== 'complete') throw Error('incomplete collection');
+      const confirmedAt = timestamp(r.at);
+      if (confirmedAt < timestamp(r.source_at) || confirmedAt > now + 60000) throw Error('invalid sync time');
       return { date: r.day, revenue: r.total, orders, sourceAt: r.source_at };
     });
     const newest = Math.max(...rows.map(r => timestamp(r.sourceAt)));
