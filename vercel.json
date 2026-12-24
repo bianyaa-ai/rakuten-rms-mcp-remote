@@ -4,5 +4,10 @@
     "src/app.ts": {
       "maxDuration": 300
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "feature/dashboard-sales-readonly-20261224": false
+    }
   }
 }

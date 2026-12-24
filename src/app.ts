@@ -1,3 +1,4 @@
+import { createDashboardSalesHandler } from './dashboard-sales.js';
 import { mountPointBridge } from './store-point/bridge.js';
 import { mountBudgetBridge } from './rpp/budget-bridge.js';
 import { mountSnapshotIngest } from './rpp/snapshot-ingest.js';
@@ -91,6 +92,8 @@ export function buildApp() {
   app.post('/oauth/authorize', authorizePost);
   app.post('/oauth/token', tokenEndpoint);
 
+  // Separate sales-only route; disabled unless explicitly configured.
+  app.all('/dashboard/sales', createDashboardSalesHandler());
   mountSnapshotIngest(app);
   mountBudgetBridge(app);
   mountPointBridge(app);
