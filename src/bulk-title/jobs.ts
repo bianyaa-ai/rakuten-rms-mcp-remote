@@ -1,7 +1,8 @@
 import { createApis } from 'rakuten-rms-mcp';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, openSync, fsyncSync, closeSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, openSync, fsyncSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
+import { publishJournal } from './journal.js';
 
 type Product = { manageNumber:string; title:string; hideItem?:boolean; unlimitedInventoryFlag?:boolean; features?:{displayNormalCartButton?:boolean}; variants?:Record<string,{hidden?:boolean}> };
 type Row = { id:string; before:string; after:string; state:'pending'|'done'|'failed'|'conflict'|'excluded'|'restored'; reason?:string; attempted?:boolean; owned?:boolean };
@@ -26,8 +27,7 @@ function save(j:Job){
   j.updatedAt=now();const path=file(j.id),tmp=path+'.tmp';
   const fd=openSync(tmp,'w',0o600);
   try{writeFileSync(fd,JSON.stringify(j));fsyncSync(fd);}finally{closeSync(fd);}
-  renameSync(tmp,path);
-  const dir=openSync(directory(),'r');try{fsyncSync(dir);}finally{closeSync(dir);}
+  publishJournal(tmp,path,directory());
 }
 function load(id:string):Job{return JSON.parse(readFileSync(file(id),'utf8')) as Job;}
 function ids(){return readdirSync(directory()).filter(x=>/^[a-f0-9-]{36}\.json$/.test(x)).map(x=>x.slice(0,-5));}

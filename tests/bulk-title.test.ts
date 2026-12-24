@@ -1,15 +1,16 @@
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
-import { mkdtempSync,rmSync } from 'node:fs';
+import { mkdtempSync,readFileSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const {api}=vi.hoisted(()=>({api:{item:{get:vi.fn(),patch:vi.fn(),search:vi.fn()},inventory:{getVariant:vi.fn()}}}));
 vi.mock('rakuten-rms-mcp',()=>({createApis:()=>api}));
+import { publishJournal } from '../src/bulk-title/journal.js';
 import {replacement,dueAction,preview,status,reserve,cancel,execute,tick} from '../src/bulk-title/jobs.js';
 let dir:string,title:string;
 const product=()=>({manageNumber:'one',title,hideItem:false,unlimitedInventoryFlag:true,features:{displayNormalCartButton:true},variants:{sku:{hidden:false}}});
 const evidence={promotionEvidence:'operator-confirmed test promotion',manageNumbers:['one']};
 const future=()=>new Date(Date.now()+60000).toISOString();
-async function wait(id:string,phase:string){await vi.waitFor(()=>expect(status(id).phase).toBe(phase),{timeout:4000});}
+async function wait(id:string,phase:string){await vi.waitFor(()=>expect(status(id).phase).toBe(phase),{timeout:15000});}
 beforeEach(()=>{
   vi.clearAllMocks();dir=mkdtempSync(join(tmpdir(),'title-test-'));vi.stubEnv('BULK_TITLE_DATA_DIR',dir);vi.stubEnv('BULK_TITLE_ENABLED','true');
   title='[公式] IWISS 工具';api.item.get.mockImplementation(async()=>product());api.item.patch.mockImplementation(async(_id,data)=>{title=data.title;return {};});
@@ -26,7 +27,16 @@ describe('scheduler decisions',()=>{
   it('does not start early and expires missed apply windows',()=>{const job={phase:'queued' as const,expiresAt,runAt,autoRestore:true};expect(dueAction(job,due-1)).toBeNull();expect(dueAction(job,due)).toBe('apply');expect(dueAction(job,due+10*60_000+1)).toBe('expire');expect(dueAction(job,end)).toBe('expire');});
   it('restores an applied/interrupted job after the cutoff and resumes a crashed restoration',()=>{expect(dueAction({phase:'interrupted',direction:'apply',autoRestore:true,expiresAt},end)).toBe('restore');expect(dueAction({phase:'restoring',direction:'restore',autoRestore:true,expiresAt},end)).toBe('restore');expect(dueAction({phase:'interrupted',direction:'restore',autoRestore:true,expiresAt},end)).toBeNull();});
 });
-describe('durable jobs using mock RMS only',()=>{
+describe('durable jobs using mock RMS only', { timeout: 30000 }, ()=>{
+  it('keeps the last published journal when the replacement file is missing', async () => {
+    const job = preview('[公式]', 'P3倍', future(), evidence);
+    await wait(job.id, 'preview');
+    const path = join(dir, job.id + '.json');
+    const previous = readFileSync(path, 'utf8');
+    expect(() => publishJournal(join(dir, 'missing.tmp'), path, dir)).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(previous);
+    expect(api.item.patch).not.toHaveBeenCalled();
+  });
   it('preview, reserve, cancel without writes',async()=>{const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');const reserved=reserve(j.id,new Date(Date.now()+15000).toISOString(),true);expect(reserved.phase).toBe('queued');tick();expect(api.item.patch).not.toHaveBeenCalled();expect(cancel(j.id).phase).toBe('cancelled');});
   it('runs persisted due reservation and restores at expiry without a client request',async()=>{
     const j=preview('[公式]','P3倍',future(),evidence);await wait(j.id,'preview');

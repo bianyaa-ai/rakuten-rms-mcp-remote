@@ -1,4 +1,5 @@
 import { SNAPSHOT_KINDS, prepareSnapshot, type SnapshotInput } from "../../src/rpp/snapshot.js";
+import { morningPeriods } from "../../src/rpp/morning-periods.js";
 import { captureManifest } from "./capture-manifest.js";
 import type { Success } from "./history.js";
 import type { Kind } from "./verify.js";
@@ -9,10 +10,13 @@ const ENDPOINT = "https://rakuten-rms-mcp-remote-production-d136cebe.up.railway.
 
 export function jstReportPeriod(mode: string, now = new Date()): SnapshotInput["period"] {
   const jst = new Date(now.getTime() + 9 * 3600000);
-  const year = jst.getUTCFullYear(), month = jst.getUTCMonth(), day = jst.getUTCDate();
+  const year = jst.getUTCFullYear(), month = jst.getUTCMonth();
   const iso = (m: number, d: number) => new Date(Date.UTC(year, m, d)).toISOString().slice(0, 10);
   if (mode === "previous-month") return { start: iso(month - 1, 1), end: iso(month, 0) };
-  if (mode === "month-to-date" && day > 1) return { start: iso(month, 1), end: iso(month, day - 1) };
+  const periods = morningPeriods(now);
+  if (mode === "yesterday") return periods.yesterday;
+  if (mode === "last-7-days") return periods.last7Days;
+  if (mode === "month-to-date" && periods.monthToDate) return periods.monthToDate;
   throw new Error(mode === "month-to-date" ? "当月の前日までの実績期間はまだありません" : "不明な期間プリセット");
 }
 

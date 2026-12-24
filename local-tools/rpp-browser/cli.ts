@@ -37,6 +37,7 @@ import { analyzeRppCsv } from "../../src/rpp/analyze.js";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { createInterface } from "node:readline/promises";
 import { buildPlan, freshModeError, type BatchInput } from "./batch.js";
 import { freshPreflight, runFreshExports } from "./fresh.js";
@@ -102,9 +103,31 @@ async function playwrightAdapter(profileDir: string, openLogin: boolean): Promis
       const handle = (await page.evaluateHandle(resolveJs(ref))).asElement();
       if (!handle) throw new Error("row_changed: 行の内容がスナップショットと一致しないためクリックしません");
       const [dl] = await Promise.all([page.waitForEvent("download", { timeout: timeoutMs }), handle.click({ timeout: timeoutMs })]);
-      const chunks: Buffer[] = [];
-      for await (const c of await dl.createReadStream()) chunks.push(Buffer.from(c));
-      return { suggestedName: dl.suggestedFilename(), bytes: Buffer.concat(chunks) };
+      const controller = new AbortController();
+      const end = setTimeout(() => controller.abort(), timeoutMs);
+      const cancel = () => { void dl.cancel().catch(() => undefined); };
+      controller.signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const stream: Readable = await dl.createReadStream();
+        if (controller.signal.aborted) {
+          stream.destroy();
+          throw new Error("download_body_timeout");
+        }
+        const abortStream = () => stream.destroy(new Error("download_body_timeout"));
+        controller.signal.addEventListener("abort", abortStream, { once: true });
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of stream) {
+          const bytes = Buffer.from(chunk);
+          size += bytes.length;
+          if (size > SNAPSHOT_UPLOAD_LIMIT) throw new Error("download_body_too_large");
+          chunks.push(bytes);
+        }
+        return { suggestedName: dl.suggestedFilename(), bytes: Buffer.concat(chunks, size) };
+      } finally {
+        clearTimeout(end);
+        cancel();
+      }
     },
     askOperator: async (msg) => (await rl.question(`${msg} [y/N] `)).trim().toLowerCase() === "y",
     selectHistoryPage: () => selectTab("download")

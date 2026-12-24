@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { snapshotConfig,dataStatus,querySnapshot,querySettings,queryCandidates } from "./snapshot-access.js";
+import { snapshotConfig,dataStatus,querySnapshot,querySettings,queryCandidates,queryMorningSummary } from "./snapshot-access.js";
 import { budgetWorkerStatus } from "./budget-bridge.js";
 import { candidateDefaults } from "./snapshot-candidates.js";
 const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:false};
@@ -15,10 +15,14 @@ async function respond(fn:(config:NonNullable<ReturnType<typeof snapshotConfig>>
   return {content:[{type:"text" as const,text:JSON.stringify(result)}]};
 }
 export const SNAPSHOT_TOOL_NAMES=["rpp_data_status","rpp_get_summary","rpp_get_item_performance",
-  "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions","rpp_get_candidates"] as const;
+  "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions","rpp_get_candidates","rpp_get_morning_summary"] as const;
 export function registerSnapshotTools(server:McpServer){
   server.registerTool("rpp_data_status",{description:"保存済みRPPの取得日時・対象期間・鮮度・欠損と予算Workerの最終ポーリング。楽天から再取得しない。",inputSchema:z.object({}),annotations},
     async()=>respond(async c=>({...await dataStatus(c),budgetWorker:budgetWorkerStatus()})));
+  server.registerTool("rpp_get_morning_summary",{
+    description:"日本時間の昨日・直近7日・当月累計の保存済み商品別RPP実績、欠損、容量、予算Worker通信状況を一括確認。",
+    inputSchema:z.object({}),annotations
+  },async()=>respond(async c=>({...await queryMorningSummary(c),budgetWorker:budgetWorkerStatus()})));
   server.registerTool("rpp_get_summary",{description:"保存済みの完全一致期間の広告実績。12hと720hを区別。商品別とキーワード別を合算しない。未取得はnull。",inputSchema:z.object({period}),annotations},
     async a=>respond(c=>querySnapshot(c,{period:a.period,view:"summary"})));
   const threshold = z.number().finite().nonnegative();

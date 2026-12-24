@@ -10,6 +10,7 @@ import { loadCurrentSettings } from "./settings.js";
 import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary,
   type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
 
+import { morningPeriods, MORNING_COLLECTION_TIME } from "./morning-periods.js";
 import { candidateDefaults, classifyCandidate } from "./snapshot-candidates.js";
 
 export interface SnapshotConfig { root: string; shop: string }
@@ -70,10 +71,38 @@ export function snapshotMeta(s: PreparedSnapshot, now = new Date()) {
 export function selectSnapshot(list: PreparedSnapshot[], period?: SnapshotInput["period"]) {
   return period ? list.find(s=>s.payload.period.start===period.start && s.payload.period.end===period.end) : list[0];
 }
+function snapshotCapacity(all: PreparedSnapshot[]) {
+  const bytes = all.reduce((total, snapshot) => total + Buffer.byteLength(snapshot.serialized, "utf8"), 0);
+  const utilization = Math.max(all.length / MAX_SNAPSHOTS, bytes / MAX_CATALOGUE_BYTES);
+  return { count: all.length, maxCount: MAX_SNAPSHOTS, bytes, maxBytes: MAX_CATALOGUE_BYTES,
+    state: utilization >= 1 ? "full" : utilization >= 0.75 ? "near_limit" : "ok" };
+}
+
+export async function queryMorningSummary(config: SnapshotConfig, now = new Date()) {
+  const all = await catalogue(config, now);
+  const periods = morningPeriods(now);
+  const targets = Object.entries(periods).map(([name, period]) => {
+    if (!period) return { name, period, state: "no_elapsed_day", snapshot: null, itemReport: null };
+    const selected = selectSnapshot(all, period);
+    if (!selected) return { name, period, state: "not_acquired", snapshot: null, itemReport: null };
+    const meta = snapshotMeta(selected, now);
+    return { name, period, state: meta.freshness, snapshot: {
+      id: meta.snapshotId, acquiredAt: meta.acquiredAt, files: meta.files,
+      missingMetrics: meta.missingMetrics
+    }, itemReport: selected.reports.find(report => report.kind === "item_report") };
+  });
+  const missing = targets.flatMap(target => target.period && target.state !== "recent" ? [target.period] : []);
+  const uniqueRanges = [...new Map(missing.map(period => [period.start + ":" + period.end, period])).values()];
+  const capacity = snapshotCapacity(all);
+  return { ok: true, readOnly: true, shop: config.shop, checkedAt: now.toISOString(), targets, capacity,
+    collectionPlan: { targetTimeJst: MORNING_COLLECTION_TIME, requestedPeriods: uniqueRanges,
+      exceedsCountLimit: capacity.count + uniqueRanges.length > capacity.maxCount } };
+
+}
 export async function dataStatus(config: SnapshotConfig, now = new Date()) {
   const all = await catalogue(config,now);
   return { ok:true, readOnly:true, status:all.length?"available":"not_acquired",
-    latest:all[0]?snapshotMeta(all[0],now):null, snapshotCount:all.length,
+    latest:all[0]?snapshotMeta(all[0],now):null, snapshotCount:all.length, capacity:snapshotCapacity(all),
     availablePeriods:all.map(s=>({snapshotId:s.id,...s.payload.period,acquiredAt:s.payload.acquiredAt})),
     missingKinds:all.length?[]:[...SNAPSHOT_KINDS], note:"保存済みデータのみ。RMSからの再取得はしません。" };
 }
