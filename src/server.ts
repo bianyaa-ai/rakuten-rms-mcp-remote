@@ -12,6 +12,7 @@ import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 import { registerRppTools } from './rpp/index.js';
 import { registerProductSalesQuantityTool } from './product-sales-quantity.js';
+import { registerTrackingTool } from './yamato-tracking-tool.js';
 import { registerInventoryFixTools } from './inventory-fix.js';
 
 /**
@@ -39,5 +40,6 @@ export function createUnifiedServer() {
   registerBulkPriceTools(server);
   registerPointTools(server);
   registerProductSalesQuantityTool(server);
+  registerTrackingTool(server);
   return server;
 }
