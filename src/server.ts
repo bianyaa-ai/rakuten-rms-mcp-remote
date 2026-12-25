@@ -13,6 +13,7 @@ import { registerContentsTools } from './contents/index.js';
 import { registerRppTools } from './rpp/index.js';
 import { registerProductSalesQuantityTool } from './product-sales-quantity.js';
 import { registerInventoryFixTools } from './inventory-fix.js';
+import { registerReviewTools } from './reviews/index.js';
 
 /**
  * The single McpServer for /mcp: existing RMS tools from the core package
@@ -39,5 +40,6 @@ export function createUnifiedServer() {
   registerBulkPriceTools(server);
   registerPointTools(server);
   registerProductSalesQuantityTool(server);
+  registerReviewTools(server);
   return server;
 }
