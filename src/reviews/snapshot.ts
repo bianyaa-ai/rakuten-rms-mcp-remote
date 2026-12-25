@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { confirmPublicReply, snapshotSchema, type ReviewSnapshot } from './model.js';
 
 const directory = 'data';
@@ -26,30 +26,37 @@ export async function readBoundedFile(path: string): Promise<Buffer> {
   }
 }
 
+export async function readLocalJson(path: string): Promise<unknown> {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedFile(path)));
+}
+
 export async function readReviewSnapshot(source: ReviewSnapshot['source']) {
-  const snapshot = snapshotSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true })
-    .decode(await readBoundedFile(snapshotPath(source)))));
+  const snapshot = snapshotSchema.parse(await readLocalJson(snapshotPath(source)));
   if (snapshot.source !== source) throw new Error('Review snapshot source mismatch');
   return snapshot;
 }
 
-async function writeSnapshot(snapshot: ReviewSnapshot) {
-  const validated = snapshotSchema.parse(snapshot);
-  const content = JSON.stringify(validated);
-  if (Buffer.byteLength(content) > inputLimit) throw new Error('Review snapshot too large');
-  const target = snapshotPath(validated.source);
+export async function writeLocalJson(target: string, value: unknown) {
+  const content = JSON.stringify(value);
+  if (Buffer.byteLength(content) > inputLimit) throw new Error('Local review data too large');
   const temporary = `${target}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, content, { flag: 'wx', mode: 0o600 });
+    const file = await open(temporary, 'wx', 0o600);
+    try {
+      await file.writeFile(content);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(temporary, target);
   } finally {
     await rm(temporary, { force: true });
   }
 }
 
-async function withSnapshotLock<T>(source: ReviewSnapshot['source'], action: () => Promise<T>) {
-  await mkdir(directory, { recursive: true });
-  const path = `${snapshotPath(source)}.lock`;
+export async function withLocalFileLock<T>(target: string, action: () => Promise<T>) {
+  await mkdir(dirname(target), { recursive: true });
+  const path = `${target}.lock`;
   const lock = await open(path, 'wx', 0o600);
   try {
     return await action();
@@ -60,14 +67,18 @@ async function withSnapshotLock<T>(source: ReviewSnapshot['source'], action: () 
 }
 
 export async function saveReviewSnapshot(snapshot: ReviewSnapshot) {
-  await withSnapshotLock(snapshot.source, () => writeSnapshot(snapshot));
+  const target = snapshotPath(snapshot.source);
+  await withLocalFileLock(target, () => writeLocalJson(target, snapshotSchema.parse(snapshot)));
+}
+
+export async function withOfficialReviewSnapshot<T>(action: (snapshot: ReviewSnapshot) => Promise<T>) {
+  return withLocalFileLock(snapshotPath('official_csv'), async () => action(await readReviewSnapshot('official_csv')));
 }
 
 export async function saveOfficialReplyConfirmation(importedAt: string, id: string, status: string) {
-  return withSnapshotLock('official_csv', async () => {
-    const snapshot = await readReviewSnapshot('official_csv');
+  return withOfficialReviewSnapshot(async snapshot => {
     const row = confirmPublicReply(snapshot, importedAt, id, status);
-    await writeSnapshot(snapshot);
+    await writeLocalJson(snapshotPath(snapshot.source), snapshotSchema.parse(snapshot));
     return row;
   });
 }
