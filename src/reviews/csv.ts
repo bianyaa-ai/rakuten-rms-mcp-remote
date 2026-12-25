@@ -20,6 +20,17 @@ export function importReviewCsv(
   shopNumber: string,
   source: 'official_csv' | 'mock_csv',
   encoding: 'utf-8' | 'shift_jis',
+  includeBody = true,
+) {
+  return parseReviewCsv(bytes, shopNumber, source, encoding, includeBody).snapshot;
+}
+
+export function parseReviewCsv(
+  bytes: Uint8Array,
+  shopNumber: string,
+  source: 'official_csv' | 'mock_csv',
+  encoding: 'utf-8' | 'shift_jis',
+  includeBody: boolean,
 ) {
   if (!/^\d{1,12}$/.test(shopNumber)) throw new Error('Numeric shop ID required');
   const [rawHeader, ...records] = parseCsv(new TextDecoder(encoding, { fatal: true }).decode(bytes));
@@ -61,7 +72,7 @@ export function importReviewCsv(
       rating: Number(stars),
       postedAt: normalizeJst(record[dateColumns[0]].trim()),
       replyStatus: 'unknown',
-      body: bodyColumn === -1 ? undefined : sanitizeReviewBody(record[bodyColumn]),
+      body: !includeBody || bodyColumn === -1 ? undefined : sanitizeReviewBody(record[bodyColumn]),
     });
     // A token is only a local lookup key. Collapsing different detail paths
     // would assume it is unique across products and review types.
@@ -73,5 +84,5 @@ export function importReviewCsv(
     pathsByReviewId.set(row.reviewId, canonicalPath);
     return row;
   });
-  return makeSnapshot(source, rows);
+  return { snapshot: makeSnapshot(source, rows), origin, pathsByReviewId };
 }

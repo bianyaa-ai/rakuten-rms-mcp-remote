@@ -21,7 +21,9 @@ node dist/reviews/import-local.js mock_csv <模擬CSVのパス> <模擬店舗の
 node dist/reviews/import-local.js official_csv <ローカルCSVのパス> <iwissの数値店舗ID> shift_jis
 ```
 
-CSVは `shift_jis`（既定）と `utf-8` に対応します。レビュー種別、詳細URLの個別レビューキー、数値店舗ID、JSTの投稿日、評価を検証します。URLや行が受理形式に合わない場合、店舗が一致しない場合、または同じIDの行で値が矛盾する場合は取り込みを停止します。実際の `iwiss` のCSVとの照合は今後行います。
+CSVは `shift_jis`（既定）と `utf-8` に対応します。レビュー種別、詳細URLの個別レビューキー、数値店舗ID、JSTの投稿日、評価を検証します。URLや行が受理形式に合わない場合、店舗が一致しない場合、または同じIDの行で値が矛盾する場合は取り込みを停止します。Phase 1-Bの状態照合では、文字コードの後に `--metadata-only` を付けます。本文の処理と保存を省略し、本文状態は `not_collected` になります。
+
+Phase 1-Bで、楽天市場の `/iwiss/` の会社概要とショップレビューの公開ページから数値店舗ID `372464` を照合しました。端末の既存CSVは `shift_jis` で、2026年11月1日〜12月12日（JST）の商品298件・ショップ126件を現在の形式で取り込めました。全424件の個別URLで店舗IDが一致し、個別キーの衝突はありませんでした。RMS画面で同じ個別レビューを開き直したときのIDと公開返信状態、および最新期間の実データは別途照合が必要です。 [楽天市場の店舗情報](https://www.rakuten.co.jp/iwiss/info.html) · [ショップレビュー](https://review.rakuten.co.jp/shop/4/372464_372464/)
 
 ## 個別URLと店舗の照合
 
@@ -32,7 +34,7 @@ CSVは `shift_jis`（既定）と `utf-8` に対応します。レビュー種�
 3. 一時的な照合には、クエリ・フラグメント・末尾のスラッシュを除いたURLパスを使い、大文字小文字は区別します。同じパス・同じ構造化データは既存の重複排除で1件にまとめます。同じローカルIDに異なるパスが対応する場合は、その取り込みを停止します。パスと元URLは保存しません。
 4. 実機接続前に、両種別の同じレビューを日時や評価条件を変えて再度開き、一覧・詳細・手動出力CSVでパスと識別子候補を照合します。識別子だけで重複が生じる場合は、確認済みの店舗・種別・個別URLパスを含むキーを検討します。
 
-保存先は既存のGit除外対象 `data/` です。このディレクトリは外部同期の対象からも外します。取り込み元ごとにファイルを分け、成功した場合にだけ同じ取得元のファイルを更新します。元のCSV、注文番号、レビューURL、タイトル、返信文、商品名は保存しません。
+保存先は既存のGit除外対象 `data/` です。このディレクトリは外部同期の対象からも外します。取り込み元ごとにファイルを分け、成功した場合にだけ同じ取得元のファイルを更新します。元のCSV、注文番号、レビューURL、タイトル、返信文、商品名はスナップショットに保存しません。
 
 本文はローカルのメモリ内で処理します。氏名や住所の明示欄、電話番号、メールアドレス、注文番号などの認識できた箇所を伏せ、残りの文が許可したレビュー表現の範囲内に収まる場合だけ加工後の本文を保存します。固有名詞や未知の表現を含むなど、判定できない本文は `manager_review`（店長確認）として本文全体を保留します。`empty` は空欄、`not_collected` は本文列のないCSVや旧形式の取り込みです。取り込み済みの旧データで本文が必要な場合は、元CSVを再取り込みします。
 
@@ -60,7 +62,21 @@ CSVは `shift_jis`（既定）と `utf-8` に対応します。レビュー種�
 ```powershell
 node dist/reviews/import-local.js local-list
 node dist/reviews/import-local.js confirm-reply <importedAt> <レビューID> <unreplied・replied・unknownのいずれか>
+node dist/reviews/import-local.js local-unreplied
+node dist/reviews/import-local.js local-unreplied --summary
 ```
+
+個別URL付きで照合するときは、取り込みに使用したCSVを同じ端末のターミナルで指定します。`local-check-list` は取り込み済みのID・種別・評価・投稿日とCSVを照合し、クエリとフラグメントを除いたURLを端末に表示します。URL付き一覧をチャットやログへ転送する必要はありません。
+
+```powershell
+$page = node dist/reviews/import-local.js local-check-list <ローカルCSVのパス> 372464 shift_jis 0 | ConvertFrom-Json
+$page | Select-Object importedAt, nextOffset
+$page.reviews | Format-Table kind, rating, postedAt, replyStatus, reviewId, detailUrl -Wrap
+```
+
+`nextOffset` があれば末尾の `0` をその値に置き換えます。両種別から同じレビューをRMSの検索条件を変えて再度開き、個別URLのパスと末尾IDがCSVと一致するか目視します。公開返信状態は上の表の表示で判定し、照合できた状態を `confirm-reply` で登録します。
+
+`local-unreplied` は確認済みの公開未返信を新しい順に最大10件表示します。`--summary` は取得元、取込日時、CSV内で観測したJSTの期間と件数のみを出力します。`unknownAffectingResultCount` は現在の結果に入り得る公開返信状態不明の件数です。この値が残る間は `local-list` を先頭から順に確認します。10件に満たない場合は、状態不明の全候補がこの値に含まれます。
 
 ## MCPツール
 
@@ -74,6 +90,8 @@ node dist/reviews/import-local.js confirm-reply <importedAt> <レビューID> <u
 
 - **自動取得**。店舗運営Naviでレビュー確認と手動CSV出力の手順が案内されています。RMS WEB SERVICEの公式FAQではレビュー関連のAPIは提供されていません。楽天の禁止行為ガイドラインには、ソフトウェアやスクリプトによる異常な回数のアクセスや顧客情報の収集に関する制限があります。確認済みの資料からは、通常ログイン後にPlaywrightで自店舗レビューを少数読み取る操作の可否を確定できていません。 [レビュー管理マニュアル](https://navi-manual.faq.rakuten.net/promotion/000037966) · [RMS WEB SERVICE公式FAQ](https://webservice.rms.rakuten.co.jp/merchant-portal/view/ja/merchant-portal/inquiry_list#q-1-6) · [禁止行為ガイドライン](https://navi-manual.faq.rakuten.net/rule/000010037)
 - **AI連携**。楽天市場出店規約第16条は顧客情報の取扱いを定めています。確認済みの資料からは、購入者を特定する情報を除いたレビュー本文や関連項目を自社MCP経由でChatGPTに連携することの可否を確定できていません。自動取得の可否とは別に確認します。 [楽天市場出店規約](https://navi-manual.faq.rakuten.net/rule/000010108)
+
+Phase 1-Bでは店舗運営Naviの規約本文が公開アクセスからは確認できず、少量の自動取得に適用される条件の確定には至りませんでした。OpenAIの法人向けデータ取扱いは、利用するプランの設定とあわせて確認する項目です。楽天側でレビューの外部連携が認められるかは、OpenAI側のデータ取扱いとは別の確認事項です。 [OpenAIの法人向けプライバシー](https://openai.com/enterprise-privacy/)
 
 | 確認項目 | 実機接続前に必要なこと |
 | --- | --- |
