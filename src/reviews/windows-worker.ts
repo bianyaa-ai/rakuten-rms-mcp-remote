@@ -1,6 +1,7 @@
 import { chromium } from 'playwright-core';
 import { sanitizeReviewBody } from './body.js';
 import { makeSnapshot, reviewLimit, reviewRow, reviewShop } from './model.js';
+import { classifyPublicReply } from './public-reply.js';
 
 // This contract belongs exclusively to our synthetic HTML. It is not an RMS
 // selector map. No navigation, URLs, credential inputs, or posting operations.
@@ -31,29 +32,28 @@ export async function readMockReviews(html: string) {
           node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
           (label === undefined || node.textContent?.trim() === label));
         const reviewBodies = visible('[data-review-body]');
-        const composer = [visible('[data-reply-input]'), visible('button', 'コメントする'),
-          visible('button', 'AIでコメントを生成')];
         const commentTexts = visible('[data-published-comment-text]');
         const commentDates = visible('[data-published-comment-date]');
-        const published = [visible('[data-published-comment-heading]', 'お店からのコメント'), commentTexts, commentDates,
-          visible('[data-published-comment-action]', '編集'), visible('[data-published-comment-action]', '削除')];
-        const unreplied = reviewBodies.length === 1 && composer.every(matches => matches.length === 1) &&
-          published.every(matches => matches.length === 0);
-        const replied = published.every(matches => matches.length === 1) &&
-          Boolean(commentTexts[0]?.textContent?.trim() && commentDates[0]?.textContent?.trim()) &&
-          composer.every(matches => matches.length === 0);
         return {
           reviewId: element.getAttribute('data-review-id'),
           kind: element.getAttribute('data-kind'),
           rating: Number(element.getAttribute('data-rating')),
           postedAt: element.getAttribute('data-posted-at'),
-          replyStatus: unreplied ? 'unreplied' : replied ? 'replied' : 'unknown',
+          evidence: {
+            reviewBodies: reviewBodies.length,
+            composer: [visible('[data-reply-input]').length, visible('button', 'コメントする').length,
+              visible('button', 'AIでコメントを生成').length] as const,
+            published: [visible('[data-published-comment-heading]', 'お店からのコメント').length, commentTexts.length,
+              commentDates.length, visible('[data-published-comment-action]', '編集').length,
+              visible('[data-published-comment-action]', '削除').length] as const,
+            hasPublishedTextAndDate: Boolean(commentTexts[0]?.textContent?.trim() && commentDates[0]?.textContent?.trim()),
+          },
           bodyText: reviewBodies.length === 1 ? (reviewBodies[0].textContent ?? '') : '',
         };
       });
     }, reviewLimit);
-    return makeSnapshot('mock_html', result.map(({ bodyText, ...row }) =>
-      reviewRow.parse({ ...row, body: sanitizeReviewBody(bodyText) })));
+    return makeSnapshot('mock_html', result.map(({ bodyText, evidence, ...row }) =>
+      reviewRow.parse({ ...row, replyStatus: classifyPublicReply(evidence), body: sanitizeReviewBody(bodyText) })));
   } finally {
     await browser.close();
   }
