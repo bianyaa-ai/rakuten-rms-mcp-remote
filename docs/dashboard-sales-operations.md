@@ -61,3 +61,11 @@ The current reader verifies completeness and timestamps but does not enforce a m
 For the current-month closed-period reader, `closedDates(now)` always includes every closed JST date through yesterday. The validator requires every such date, and each row's `sourceAt` must be at or after the end of that JST day and no later than `now + 60 seconds`. Therefore a successful current-month snapshot necessarily includes yesterday and its collection timestamp cannot predate the start of today in JST. Missing or old yesterday data causes the period to be rejected as incomplete/invalid rather than silently accepted as current.
 
 This is a completeness-based daily freshness gate, not a configurable age SLA. It does not prove that the underlying RMS source is semantically correct or that the source job ran at a particular hour. The dashboard must continue to show the source and retrieval time, and a failed/incomplete response must never be represented as a fresh success. If the company requires a stricter deadline (for example, data available by a fixed morning time), define and test that SLA separately before enabling production automation.
+
+## Product and inventory snapshot exports
+
+- Product sales: use the existing read-only `rms_get_product_sales_quantity` with the approved `manage_numbers` list (1–100) and a bounded date period. Use the multi-product result; do not export a single-product result containing matched order numbers.
+- Inventory: use the new read-only `rms_get_inventory_snapshot_json` with the same approved management-number allowlist (1–100). It returns one JSON object with SKU rows and a completeness summary; ERROR rows make `complete=false`.
+- Export only the tool's aggregate JSON text to a local file. Do not save raw order detail, buyer/customer information, addresses, phone numbers, or order numbers.
+- Import the JSON into the matching dashboard panel. The dashboard validates source, shop, definition, freshness, scope, and fields before replacing the previous local cache.
+- Do not run either tool on a schedule or for the entire catalog until API-call budget and approved SKU scope are confirmed. These are manual read-only MCP calls; they are not part of the dashboard's background sales refresh.
