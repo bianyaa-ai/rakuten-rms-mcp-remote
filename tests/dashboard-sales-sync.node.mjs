@@ -66,7 +66,8 @@ test('existing collector and SQLite store feed the read-only dashboard projectio
   await assert.rejects(() => syncOneClosedDay(db, () => ({
     post: async () => { throw Error('fixture outage'); }
   }), Date.now(), yesterday), /DASHBOARD_SALES_SYNC_FAILED/);
-  assert.deepEqual(await readClosedAnalyticsSnapshot(db.path, Date.now()), corrected);
+  assert.deepEqual(db.db.prepare('SELECT day,orders,total FROM shop_day WHERE day=?').get(yesterday), {day:yesterday,orders:0,total:0});
+  await assert.rejects(() => readClosedAnalyticsSnapshot(db.path, Date.now()), /incomplete collection/);
 
 }));
 
