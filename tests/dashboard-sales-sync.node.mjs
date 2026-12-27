@@ -68,6 +68,15 @@ test('existing collector and SQLite store feed the read-only dashboard projectio
   }), Date.now(), yesterday), /DASHBOARD_SALES_SYNC_FAILED/);
   assert.deepEqual(db.db.prepare('SELECT day,orders,total FROM shop_day WHERE day=?').get(yesterday), {day:yesterday,orders:0,total:0});
   await assert.rejects(() => readClosedAnalyticsSnapshot(db.path, Date.now()), /incomplete collection/);
+  db.db.prepare("UPDATE sync_log SET at=? WHERE kind='dashboard_sales_job'").run(new Date(Date.now() - 3601000).toISOString());
+  const correctionRetry = () => ({ post: async path => {
+    assert.ok(path.endsWith('/searchOrder/'));
+    return { PaginationResponseModel:{totalPages:1,totalRecordsAmount:0}, orderNumberList:[] };
+  }});
+  assert.deepEqual(await syncOneClosedDay(db, correctionRetry, Date.now(), yesterday), {status:'complete',date:yesterday});
+  const recovered = await readClosedAnalyticsSnapshot(db.path, Date.now());
+  assert.equal(recovered.rows.at(-1).revenue, 0);
+  assert.equal(recovered.rows.at(-1).orders, 0);
 
 }));
 
