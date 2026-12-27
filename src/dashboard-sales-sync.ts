@@ -36,7 +36,9 @@ export async function syncOneClosedDay(store: Store, client: () => ReadClient, n
     store.saveSales(sales);
     return { status: 'complete', date };
   } catch {
-    // Preserve the previously committed aggregate and report only a fixed error.
+    // Record the failed latest attempt so readers cannot present an older snapshot as current.
+    // The previous shop_day row is intentionally left untouched.
+    try { store.tx(() => store.log(date, 'sales', 'failed')); } catch { /* preserve the original fixed failure */ }
     throw Error('DASHBOARD_SALES_SYNC_FAILED');
   }
 }
