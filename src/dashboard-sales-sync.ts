@@ -25,9 +25,20 @@ export async function syncOneClosedDay(store: Store, client: () => ReadClient, n
     if (now - stamp < minimumInterval) return { status: 'cooldown' };
   }
   const coverage = store.coverage(dates[0], lastDate);
+  // Retry the newest unfinished/failed job before declaring an existing row current.
+  // This recovers crashes after saving shop_day but before writing the completion marker.
+  const latestJobs = new Map<string, string>();
+  for (const row of store.db.prepare(
+    "SELECT day, status FROM sync_log WHERE kind='dashboard_sales_job' ORDER BY id DESC"
+  ).all()) {
+    if (typeof row.day === 'string' && dates.includes(row.day) && !latestJobs.has(row.day)) {
+      latestJobs.set(row.day, String(row.status));
+    }
+  }
+  const unfinished = [...latestJobs].find(([, status]) => status !== 'complete')?.[0];
   // Prioritize yesterday. Otherwise fill one missing day per invocation.
   const missing = coverage.missing.includes(lastDate) ? lastDate : coverage.missing[0];
-  const date = correctionDate ?? missing;
+  const date = correctionDate ?? unfinished ?? missing;
   if (!date) return { status: 'current' };
 
   store.tx(() => store.log(date, 'dashboard_sales_job', 'started'));
