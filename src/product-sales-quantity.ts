@@ -196,6 +196,7 @@ export function registerProductSalesSnapshotJsonTool(server: McpServer): void {
       description: '承認済みの商品管理番号1〜100件と期間を指定し、SKU別販売数量・税込商品小計・注文件数のみをJSONで返す読み取り専用ツール。注文番号・購入者情報・注文詳細は出力しない。商品単価×数量の小計であり、注文単位割引・送料・手数料は含まない。',
       inputSchema: z.object({
         manage_numbers: z.array(z.string().min(1)).min(1).max(MAX_PRODUCTS)
+          .refine(numbers => new Set(numbers).size === numbers.length, '商品管理番号の重複は指定できません')
           .describe('承認済みRMS商品管理番号の完全一致リスト。最大100件。'),
         start_date: z.string().min(10).describe('開始日 YYYY-MM-DD。対象期間を限定すること。'),
         end_date: z.string().min(10).describe('終了日 YYYY-MM-DD。対象期間を限定すること。'),
@@ -232,7 +233,7 @@ export function registerProductSalesSnapshotJsonTool(server: McpServer): void {
         };
         return { content: [{ type: 'text' as const, text: JSON.stringify(snapshot) }] };
       } catch (e) {
-        return { isError: true, content: [{ type: 'text' as const, text: '商品別売上スナップショット取得エラー: ' + (e instanceof Error ? e.message.slice(0, 220) : 'unknown') }] };
+        return { isError: true, content: [{ type: 'text' as const, text: '商品別売上スナップショット取得エラー。部分集計は出力していません。対象期間と取得状態を確認してください。' }] };
       }
     },
   );
