@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createInventoryApis, resolveInventory } from '../src/inventory-fix.js';
+import { createInventoryApis, resolveInventory, registerInventoryJsonTool } from '../src/inventory-fix.js';
 const product = (manageNumber: string, ids: string[]) => ({manageNumber, variants:Object.fromEntries(ids.map(k=>[k,{}]))});
 const mock = (products: unknown[], quantities: Record<string, number>, fail=false) => ({
  bulkGetProducts: vi.fn(async()=>({results:products})),
@@ -8,6 +8,16 @@ const mock = (products: unknown[], quantities: Record<string, number>, fail=fals
    if(fail) throw new Error('503 upstream');
    return {inventories:pairs.map(p=>({ ...p,quantity:quantities[p.manageNumber+'/'+p.variantId] }))};
  })
+});
+describe('rms_get_inventory_snapshot_json registration',()=>{
+ it('registers a bounded read-only JSON tool without invoking RMS',()=>{
+  const registerTool=vi.fn();
+  registerInventoryJsonTool({registerTool} as never);
+  expect(registerTool).toHaveBeenCalledTimes(1);
+  expect(registerTool.mock.calls[0][0]).toBe('rms_get_inventory_snapshot_json');
+  expect(registerTool.mock.calls[0][1].description).toContain('読み取り専用');
+  expect(registerTool.mock.calls[0][1].description).toContain('complete=false');
+ });
 });
 describe('rms_get_inventory fix',()=>{
  it('reads authoritative variants, not unrelated SKU from search',async()=>{
