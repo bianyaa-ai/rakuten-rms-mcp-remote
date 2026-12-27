@@ -69,3 +69,11 @@ This is a completeness-based daily freshness gate, not a configurable age SLA. I
 - Export only the tool's aggregate JSON text to a local file. Do not save raw order detail, buyer/customer information, addresses, phone numbers, or order numbers.
 - Import the JSON into the matching dashboard panel. The dashboard validates source, shop, definition, freshness, scope, and fields before replacing the previous local cache.
 - Do not run either tool on a schedule or for the entire catalog until API-call budget and approved SKU scope are confirmed. These are manual read-only MCP calls; they are not part of the dashboard's background sales refresh.
+
+### Product sales JSON export
+
+Use `rms_get_product_sales_snapshot_json` with:
+- `manage_numbers`: the company-approved exact list (1–100 entries).
+- `start_date` and `end_date`: an explicitly bounded `YYYY-MM-DD` period.
+
+The tool returns only aggregate rows (manage number, quantity, tax-inclusive item subtotal, matched orders, item-line count), source/shop/definition/fetch timestamp, period and completeness metadata. It does not return matched order numbers or order details. It is read-only and is not scheduled. Do not use a single-product legacy result for export because that result may contain order-number lists.
