@@ -223,7 +223,7 @@ export function registerInventoryJsonTool(server: McpServer): void {
         };
         return { content: [{ type: 'text' as const, text: JSON.stringify(snapshot) }] };
       } catch (e) {
-        return { isError: true, content: [{ type: 'text' as const, text: '在庫スナップショット取得エラー: ' + errorMessage(e) }] };
+        return { isError: true, content: [{ type: 'text' as const, text: '在庫スナップショット取得エラー。部分データは出力していません。対象商品と取得状態を確認してください。' }] };
       }
     },
   );
