@@ -63,15 +63,19 @@ export async function readClosedAnalyticsSnapshot(path: string, now: number) {
     // Check the latest sales attempt, including failed corrections.
     const result = db.prepare(`
       SELECT s.day, s.orders, s.total, s.searched, s.excluded, s.source_at,
-             l.status, l.at
-      FROM shop_day s LEFT JOIN sync_log l ON l.rowid = (
+             l.status, l.at, j.status AS job_status
+      FROM shop_day s
+      LEFT JOIN sync_log l ON l.rowid = (
         SELECT max(rowid) FROM sync_log WHERE day=s.day AND kind='sales'
+      )
+      LEFT JOIN sync_log j ON j.rowid = (
+        SELECT max(rowid) FROM sync_log WHERE day=s.day AND kind='dashboard_sales_job'
       )
       WHERE s.day BETWEEN ? AND ? ORDER BY s.day
     `).all(dates[0], dates[dates.length - 1]);
     const rows = result.map(r => {
       const orders = integer(r.orders), excluded = integer(r.excluded), searched = integer(r.searched);
-      if (integer(orders + excluded) !== searched || r.status !== 'complete') throw Error('incomplete collection');
+      if (integer(orders + excluded) !== searched || r.status !== 'complete' || (r.job_status !== null && r.job_status !== 'complete')) throw Error('incomplete collection');
       const confirmedAt = timestamp(r.at);
       if (confirmedAt < timestamp(r.source_at) || confirmedAt > now + 60000) throw Error('invalid sync time');
       return { date: r.day, revenue: r.total, orders, sourceAt: r.source_at };
