@@ -69,7 +69,7 @@ export function createDashboardSalesHandler(env: Env = process.env, load: (path:
     const closed = definition === CLOSED_DEFINITION;
     const path = (closed ? env.DASHBOARD_SALES_ANALYTICS_DB_PATH : env.DASHBOARD_SALES_SNAPSHOT_PATH) ?? '';
     if (closed && env.DASHBOARD_SALES_ANALYTICS_SHOP !== 'IWISS TOOLS') { reply(503, { error: 'not_configured' }); return; }
-    if (env.DASHBOARD_SALES_ENABLED !== 'true' || !/^[a-f0-9]{64}$/.test(hash) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition) || !isAbsolute(path) || ['RMS_MCP_API_KEY', 'POINT_BRIDGE_TOKEN', 'RPP_BUDGET_BRIDGE_TOKEN', 'RPP_SNAPSHOT_INGEST_TOKEN'].some(name => { const token = env[name]; return Boolean(token && [token, token.trim()].some(v => digest(v).toString('hex') === hash)); })) { reply(503, { error: 'not_configured' }); return; }
+    if (env.DASHBOARD_SALES_ENABLED !== 'true' || !/^[a-f0-9]{64}$/.test(hash) || !/^[A-Za-z0-9._-]{1,64}$/.test(definition) || !isAbsolute(path) || ['RMS_MCP_API_KEY', 'RMS_SERVICE_SECRET', 'RMS_LICENSE_KEY', 'RMS_MCP_OAUTH_PASSCODE', 'POINT_BRIDGE_TOKEN', 'RPP_BUDGET_BRIDGE_TOKEN', 'RPP_SNAPSHOT_INGEST_TOKEN'].some(name => { const token = env[name]; return Boolean(token && [token, token.trim()].some(v => digest(v).toString('hex') === hash)); })) { reply(503, { error: 'not_configured' }); return; }
     const auth = req.headers.authorization;
     if (typeof auth !== 'string' || !/^Bearer nds1_[A-Za-z0-9_-]{43}$/.test(auth) || !timingSafeEqual(digest(auth.slice(7)), Buffer.from(hash, 'hex'))) { reply(401, { error: 'unauthorized' }); return; }
     const key = JSON.stringify([path, definition, hash]);
