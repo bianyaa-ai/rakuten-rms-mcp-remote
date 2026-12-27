@@ -18,6 +18,9 @@ describe('rms_get_product_sales_snapshot_json registration',()=>{
     expect(registerTool.mock.calls[0][0]).toBe('rms_get_product_sales_snapshot_json');
     expect(registerTool.mock.calls[0][1].description).toContain('読み取り専用');
     expect(registerTool.mock.calls[0][1].description).toContain('注文番号');
+    const schema=registerTool.mock.calls[0][1].inputSchema;
+    expect(schema.safeParse({manage_numbers:['SKU-1','SKU-1'],start_date:'2026-12-01',end_date:'2026-12-02'}).success).toBe(false);
+    expect(schema.safeParse({manage_numbers:['SKU-1'],start_date:'2026-12-01',end_date:'2026-12-02'}).success).toBe(true);
   });
 });
 describe('aggregateProductSales',()=>{
