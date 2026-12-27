@@ -187,3 +187,52 @@ export function registerProductSalesQuantityTool(server: McpServer): void {
     },
   );
 }
+
+export function registerProductSalesSnapshotJsonTool(server: McpServer): void {
+  server.registerTool(
+    'rms_get_product_sales_snapshot_json',
+    {
+      title: 'Product sales snapshot JSON (read-only)',
+      description: '承認済みの商品管理番号1〜100件と期間を指定し、SKU別販売数量・税込商品小計・注文件数のみをJSONで返す読み取り専用ツール。注文番号・購入者情報・注文詳細は出力しない。商品単価×数量の小計であり、注文単位割引・送料・手数料は含まない。',
+      inputSchema: z.object({
+        manage_numbers: z.array(z.string().min(1)).min(1).max(MAX_PRODUCTS)
+          .describe('承認済みRMS商品管理番号の完全一致リスト。最大100件。'),
+        start_date: z.string().min(10).describe('開始日 YYYY-MM-DD。対象期間を限定すること。'),
+        end_date: z.string().min(10).describe('終了日 YYYY-MM-DD。対象期間を限定すること。'),
+      }),
+    },
+    async ({ manage_numbers, start_date, end_date }) => {
+      try {
+        const { order, purchaseItem } = createApis();
+        const result = await aggregateProductSales({ manage_numbers, start_date, end_date }, {
+          search: request => order.searchOrders(request),
+          get: numbers => purchaseItem.getOrderItem({ orderNumberList: numbers }),
+        });
+        if (result.complete !== true || result.fetched_orders !== result.searched_orders || !Array.isArray(result.products)) {
+          throw new Error('商品別売上の集計が不完全です');
+        }
+        const snapshot = {
+          source: 'rakuten-rms',
+          shop: 'IWISS TOOLS',
+          definitionId: 'rms-product-sales-v1',
+          fetchedAt: new Date().toISOString(),
+          period: { startDate: result.period.start_date, endDate: result.period.end_date },
+          complete: true,
+          currency: result.currency,
+          sales_amount_basis: result.sales_amount_basis,
+          progress_filter: result.progress_filter,
+          rows: result.products.map(row => ({
+            manageNumber: row.manage_number,
+            salesQuantity: row.sales_quantity,
+            salesAmount: row.sales_amount,
+            matchedOrders: row.matched_orders,
+            matchedItemLines: row.matched_item_lines,
+          })),
+        };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(snapshot) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text' as const, text: '商品別売上スナップショット取得エラー: ' + (e instanceof Error ? e.message.slice(0, 220) : 'unknown') }] };
+      }
+    },
+  );
+}
