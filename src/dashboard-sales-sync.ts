@@ -34,6 +34,7 @@ export async function syncOneClosedDay(store: Store, client: () => ReadClient, n
   try {
     const sales = await collectDay(client(), date, mapRmsShopCoupons);
     store.saveSales(sales);
+    store.tx(() => store.log(date, 'dashboard_sales_job', 'complete'));
     return { status: 'complete', date };
   } catch {
     // Record the failed latest attempt so readers cannot present an older snapshot as current.
