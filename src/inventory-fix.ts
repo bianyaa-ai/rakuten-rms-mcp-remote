@@ -194,6 +194,7 @@ export function registerInventoryJsonTool(server: McpServer): void {
       description: '承認済みの商品管理番号1〜100件のSKU在庫を読み取り専用で取得し、ダッシュボード連携用のJSON集計だけを返す。注文情報・購入者情報を含まない。取得エラーを欠品として扱わず、complete=falseで返す。',
       inputSchema: z.object({
         item_urls: z.array(z.string().min(1)).min(1).max(MAX_PRODUCTS)
+          .refine(numbers => new Set(numbers).size === numbers.length, '商品管理番号の重複は指定できません')
           .describe('承認済みRMS商品管理番号の完全一致リスト。最大100件。'),
       }),
     },
