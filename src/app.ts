@@ -1,3 +1,4 @@
+import { createDashboardSalesHandler } from './dashboard-sales.js';
 import type { SnapshotConfig } from './rpp/snapshot-access.js';
 import { createRppImportServer } from "./rpp/import-tools.js";
 import { RPP_IMPORT_CLIENT, verifiedImportToken } from "./rpp/import-auth.js";
@@ -112,6 +113,7 @@ export function buildApp(importConfig?: () => SnapshotConfig | null) {
   app.post('/oauth/authorize', authorizePost);
   app.post('/oauth/token', (req, res) => tokenEndpoint(req, res, importConfig?.()?.root));
 
+  app.all('/dashboard/sales', createDashboardSalesHandler());
   mountSnapshotIngest(app);
   mountRppDashboard(app);
   mountBudgetBridge(app);
