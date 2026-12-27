@@ -19,6 +19,7 @@ describe('rms_get_inventory_snapshot_json registration',()=>{
   expect(registerTool.mock.calls[0][1].description).toContain('complete=false');
   const schema=registerTool.mock.calls[0][1].inputSchema;
   expect(schema.safeParse({item_urls:['SKU-1']}).success).toBe(true);
+  expect(schema.safeParse({item_urls:['SKU-1','SKU-1']}).success).toBe(false);
   expect(schema.safeParse({item_urls:[]}).success).toBe(false);
   expect(schema.safeParse({item_urls:Array.from({length:101},(_,i)=>'SKU-'+i)}).success).toBe(false);
  });
