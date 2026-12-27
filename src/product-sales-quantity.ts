@@ -208,7 +208,8 @@ export function registerProductSalesSnapshotJsonTool(server: McpServer): void {
           search: request => order.searchOrders(request),
           get: numbers => purchaseItem.getOrderItem({ orderNumberList: numbers }),
         });
-        if (result.complete !== true || result.fetched_orders !== result.searched_orders || !Array.isArray(result.products)) {
+        const aggregate = result as { complete: boolean; fetched_orders: number; searched_orders: number; products?: ProductTotal[]; period: { start_date: string; end_date: string }; currency: string; sales_amount_basis: string; progress_filter: number[] };
+        if (aggregate.complete !== true || aggregate.fetched_orders !== aggregate.searched_orders || !Array.isArray(aggregate.products)) {
           throw new Error('商品別売上の集計が不完全です');
         }
         const snapshot = {
@@ -216,12 +217,12 @@ export function registerProductSalesSnapshotJsonTool(server: McpServer): void {
           shop: 'IWISS TOOLS',
           definitionId: 'rms-product-sales-v1',
           fetchedAt: new Date().toISOString(),
-          period: { startDate: result.period.start_date, endDate: result.period.end_date },
+          period: { startDate: aggregate.period.start_date, endDate: aggregate.period.end_date },
           complete: true,
-          currency: result.currency,
-          sales_amount_basis: result.sales_amount_basis,
-          progress_filter: result.progress_filter,
-          rows: result.products.map(row => ({
+          currency: aggregate.currency,
+          sales_amount_basis: aggregate.sales_amount_basis,
+          progress_filter: aggregate.progress_filter,
+          rows: aggregate.products.map(row => ({
             manageNumber: row.manage_number,
             salesQuantity: row.sales_quantity,
             salesAmount: row.sales_amount,
