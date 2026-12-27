@@ -95,3 +95,28 @@ test('collection failure leaves the period missing and persists cooldown', () =>
   assert.deepEqual(await syncOneClosedDay(db, retryClient, now + 3601000), {status:'complete',date:new Date(Date.parse(new Date(now + 9*3600000).toISOString().slice(0,10))-86400000).toISOString().slice(0,10)});
   assert.equal(db.db.prepare("SELECT status FROM sync_log WHERE kind='dashboard_sales_job' ORDER BY id DESC LIMIT 1").get().status,'complete');
 }));
+
+test('completion-marker failure keeps saved row but blocks stale-success read until retry', () => withStore(async db => {
+  const now = Date.now();
+  const today = new Date(now + 9 * 3600000).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+  const originalLog = db.log.bind(db);
+  db.log = (day, kind, status) => {
+    if (kind === 'dashboard_sales_job' && status === 'complete') throw Error('fixture marker failure');
+    return originalLog(day, kind, status);
+  };
+  const emptyClient = () => ({ post: async path => {
+    assert.ok(path.endsWith('/searchOrder/'));
+    return { PaginationResponseModel:{totalPages:1,totalRecordsAmount:0}, orderNumberList:[] };
+  }});
+  await assert.rejects(() => syncOneClosedDay(db, emptyClient, now), /DASHBOARD_SALES_SYNC_FAILED/);
+  assert.deepEqual(db.db.prepare('SELECT day,orders,total FROM shop_day WHERE day=?').get(yesterday), {day:yesterday,orders:0,total:0});
+  assert.equal(db.db.prepare("SELECT status FROM sync_log WHERE kind='sales' ORDER BY id DESC LIMIT 1").get().status,'failed');
+  await assert.rejects(() => readClosedAnalyticsSnapshot(db.path, now), /incomplete collection/);
+  db.log = originalLog;
+  db.db.prepare("UPDATE sync_log SET at=? WHERE kind='dashboard_sales_job'").run(new Date(now - 3601000).toISOString());
+  assert.deepEqual(await syncOneClosedDay(db, emptyClient, now + 3601000), {status:'complete',date:yesterday});
+  const snapshot = await readClosedAnalyticsSnapshot(db.path, now + 3601000);
+  assert.equal(snapshot.rows.at(-1).orders,0);
+  assert.equal(snapshot.rows.at(-1).revenue,0);
+}));
