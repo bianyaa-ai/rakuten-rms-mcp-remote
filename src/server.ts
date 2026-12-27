@@ -11,7 +11,7 @@ import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 import { registerRppTools } from './rpp/index.js';
-import { registerProductSalesQuantityTool } from './product-sales-quantity.js';
+import { registerProductSalesQuantityTool, registerProductSalesSnapshotJsonTool } from './product-sales-quantity.js';
 import { registerInventoryFixTools, registerInventoryJsonTool } from './inventory-fix.js';
 
 /**
@@ -40,5 +40,6 @@ export function createUnifiedServer() {
   registerBulkPriceTools(server);
   registerPointTools(server);
   registerProductSalesQuantityTool(server);
+  registerProductSalesSnapshotJsonTool(server);
   return server;
 }
