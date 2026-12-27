@@ -47,3 +47,11 @@ The source-contract test needs only Node.js. The TypeScript build and SQLite int
 ## Explicitly not done by this document
 
 No production environment variables, tokens, SQLite data, Railway deployment, cron schedule, or RMS order API request is created or changed.
+
+## Backfill duration and daily freshness
+
+The current collector intentionally processes at most one closed day per invocation and enforces a 60-minute cooldown globally for the sync job. If the monthly database is empty, filling a full month therefore requires multiple approved invocations over more than a day; it is not a one-shot bootstrap. Do not remove the cooldown or run a loop to accelerate it without a separate API-call and Railway-cost review.
+
+Before enabling any daily schedule, the administrator must decide whether the existing database is already populated and maintained by another authorized job. If so, reuse that job and do not duplicate it. If it is empty, agree on a bounded backfill plan and the maximum permitted RMS API calls per day first. The read-only route returns incomplete/503 until all required closed dates have successful rows and completion markers.
+
+The current reader verifies completeness and timestamps but does not enforce a maximum age for an otherwise complete historical monthly snapshot. Therefore the dashboard's retrieval timestamp must not be interpreted as proof that yesterday's data was freshly synchronized. A separate freshness SLA/maximum age must be approved and implemented before production reliance.
