@@ -1,0 +1,49 @@
+# Dashboard sales read-only operations runbook
+
+Status: development branch only. Production synchronization is disabled by default. Do not use this runbook against production until the company administrator has approved the release, storage, token, data definition, and Railway usage budget.
+
+## Modes and side effects
+
+| Operation | Gate | Side effects |
+|---|---|---|
+| GET /dashboard/sales | DASHBOARD_SALES_ENABLED=true and dedicated token digest configured | Reads existing SQLite in read-only mode |
+| Sync CLI, one closed day | DASHBOARD_SALES_SYNC_ENABLED=true and exact shop/path env values | Calls RMS order APIs and writes one day plus sync logs to SQLite |
+| Sync CLI --correct YYYY-MM-DD | Same as above | Re-collects one historical closed day and overwrites that day's aggregate transactionally |
+| Sync CLI --initialize | Same as above; analytics directory must be empty except its own lock | Creates a new empty SQLite database; never run if any existing files/data are present |
+
+The sync CLI does not run automatically. Do not add a cron, scheduled automation, Railway service, or repeated invocation until usage is approved.
+
+## Preflight before any company-approved production sync
+
+1. Confirm the Railway billing period, included allowance, current forecast, and remaining allowance in the billing dashboard. If the remaining allowance cannot be established, stop.
+2. Confirm with the company administrator that the existing RMS order API use is authorized and that this exact sync operation is approved.
+3. Confirm `/data` is the existing persistent volume and `/data/analytics/rakuten.sqlite` already exists. Do not initialize if the directory contains any other file. Do not replace or delete the database.
+4. Confirm the SQLite schema version is 1 and that the target shop is exactly `IWISS TOOLS`. Never print order details, buyer data, addresses, or order identifiers.
+5. Confirm the definition ID and documented sales semantics. Until R-Karte and RMS order aggregates are reconciled, keep them separate and label the RMS aggregate as unverified.
+6. Confirm no other sync process holds `/data/analytics/.dashboard-sales-sync-lock`. The CLI uses this directory lock and does not steal stale locks automatically.
+7. Run at most one closed day, then inspect only the date, aggregate count, status, and timestamps. Avoid full-month backfills and repeated retries.
+
+## Safe stop and recovery
+
+- A `cooldown` result means do not retry before the one-hour minimum interval.
+- A failed or interrupted job leaves a started/failed marker. The reader rejects the current snapshot until a later successful retry completes.
+- Existing `shop_day` rows are retained when collection fails. Never manually delete failure markers or edit SQLite to force a green status.
+- If the lock exists, determine whether its owner is still running before any cleanup. Never remove it based only on age.
+- If the reader returns 503/incomplete, display previous cached dashboard data as stale or unavailable; do not substitute zero.
+- Do not use `--initialize` on a populated directory. It is for a confirmed empty new volume only.
+
+## Verification commands (development checkout only)
+
+```bash
+npm run test:sales-contract
+npm run typecheck
+npm test
+npm run build
+node --test tests/dashboard-sales-sync.node.mjs tests/dashboard-sales-analytics.node.mjs tests/dashboard-sales.node.mjs
+```
+
+The source-contract test needs only Node.js. The TypeScript build and SQLite integration tests require the repository's locked dependencies and a compatible Node.js runtime (Node 22+ recommended for node:sqlite). Running these locally in a pre-existing development checkout does not require Railway or RMS credentials. Do not run `npm install` on a production instance.
+
+## Explicitly not done by this document
+
+No production environment variables, tokens, SQLite data, Railway deployment, cron schedule, or RMS order API request is created or changed.
