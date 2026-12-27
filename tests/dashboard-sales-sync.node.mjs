@@ -79,4 +79,10 @@ test('collection failure leaves the period missing and persists cooldown', () =>
   assert.equal(db.db.prepare('SELECT count(*) AS n FROM shop_day').get().n, 0);
   const notCalled = () => assert.fail('duplicate request');
   assert.equal((await syncOneClosedDay(db, notCalled, now)).status, 'cooldown');
+  const retryClient = () => ({ post: async path => {
+    assert.ok(path.endsWith('/searchOrder/'));
+    return { PaginationResponseModel:{totalPages:1,totalRecordsAmount:0}, orderNumberList:[] };
+  }});
+  assert.deepEqual(await syncOneClosedDay(db, retryClient, now + 3601000), {status:'complete',date:new Date(Date.parse(new Date(now + 9*3600000).toISOString().slice(0,10))-86400000).toISOString().slice(0,10)});
+  assert.equal(db.db.prepare("SELECT status FROM sync_log WHERE kind='dashboard_sales_job' ORDER BY id DESC LIMIT 1").get().status,'complete');
 }));
