@@ -11,7 +11,7 @@ import { SNAPSHOT_KINDS, readSnapshot, snapshotSummary,
   type PreparedSnapshot, type SnapshotInput } from "./snapshot.js";
 
 import { morningPeriods, MORNING_COLLECTION_TIME } from "./morning-periods.js";
-import { candidateDefaults, classifyCandidate } from "./snapshot-candidates.js";
+import { candidateDefaults, classifyCandidateWithEvidence, type CandidateEvidence } from "./snapshot-candidates.js";
 
 export interface SnapshotConfig { root: string; shop: string }
 export const MAX_SNAPSHOTS = 32;
@@ -106,6 +106,68 @@ export async function dataStatus(config: SnapshotConfig, now = new Date()) {
     availablePeriods:all.map(s=>({snapshotId:s.id,...s.payload.period,acquiredAt:s.payload.acquiredAt})),
     missingKinds:all.length?[]:[...SNAPSHOT_KINDS], note:"保存済みデータのみ。RMSからの再取得はしません。" };
 }
+
+function withAcos<T extends { sales: number | null; partialMetrics: string[] }>(
+  metrics: T, cost: number
+) {
+  const acosPercent = metrics.sales !== null && metrics.sales > 0 && !metrics.partialMetrics.includes("sales")
+    ? cost / metrics.sales * 100 : null;
+  return { ...metrics, acosPercent };
+}
+
+export async function queryWeeklyAnalysis(config: SnapshotConfig, now = new Date()) {
+  const all = await catalogue(config, now);
+  const currentPeriod = morningPeriods(now).last7Days;
+  const previousPeriod = morningPeriods(new Date(now.getTime() - 7 * 86_400_000)).last7Days;
+  const load = (period: SnapshotInput["period"]) => {
+    const snapshot = selectSnapshot(all, period);
+    if (!snapshot) return { period, status: "not_acquired", metadata: null, reports: null };
+    const metadata = snapshotMeta(snapshot, now);
+    const reports = snapshot.reports.map(report => {
+      const { secondaryWindow, ...primary } = report.totals;
+      return {
+        ...report,
+        totals: {
+          ...withAcos(primary, primary.cost),
+          secondaryWindow: secondaryWindow ? withAcos(secondaryWindow, primary.cost) : null
+        }
+      };
+    });
+    return { period, status: metadata.freshness, metadata, reports };
+  };
+  const current = load(currentPeriod);
+  const previous = load(previousPeriod);
+  const difference = (a: number | null, b: number | null) => a === null || b === null ? null : a - b;
+  const comparison = current.reports?.map(report => {
+    const prior = previous.reports?.find(candidate => candidate.kind === report.kind);
+    if (!prior) return { kind: report.kind, delta: null };
+    const compareWindow = (hours: "hours12" | "hours720") => {
+      if (!report.attributionWindows[hours].complete || !prior.attributionWindows[hours].complete) return null;
+      const a = hours === "hours720" ? report.totals : report.totals.secondaryWindow;
+      const b = hours === "hours720" ? prior.totals : prior.totals.secondaryWindow;
+      if (!a || !b) return null;
+      return {
+        roasPercentagePoints: difference(a.roasPercent, b.roasPercent),
+        acosPercentagePoints: difference(a.acosPercent, b.acosPercent),
+        cvrRatio: difference(a.cvr, b.cvr)
+      };
+    };
+    return { kind: report.kind, delta: {
+      cost: report.totals.cost - prior.totals.cost,
+      clicks: report.totals.clicks - prior.totals.clicks,
+      observedCpc: difference(report.totals.avgCpc, prior.totals.avgCpc),
+      hours12: compareWindow("hours12"),
+      hours720: compareWindow("hours720")
+    } };
+  }) ?? null;
+  return {
+    ok: true, readOnly: true, source: "validated_rms_snapshot_cache", shop: config.shop,
+    checkedAt: now.toISOString(), current, previous,
+    comparison, candidateTool: "rpp_get_candidates",
+    missingPeriods: [current, previous].filter(week => week.reports === null).map(week => week.period),
+    note: "RMSへの再取得は行いません。週を比較するときは同じレポート種別と帰属窓を使用し、未満了の帰属は暫定値として扱ってください。"
+  };
+}
 export async function querySnapshot(config: SnapshotConfig, query: {
   period:SnapshotInput["period"]; view:"summary"|"item_report"|"keyword_report"; offset?:number; limit?:number
 }, now = new Date()) {
@@ -142,20 +204,36 @@ export async function querySettings(config: SnapshotConfig, view:"items"|"keywor
 
 export async function queryCandidates(config: SnapshotConfig, query: {
   period: SnapshotInput["period"]; view: "item_report" | "keyword_report";
-  offset: number; limit: number; rules?: typeof candidateDefaults
+  offset: number; limit: number; rules?: typeof candidateDefaults;
+  attributionHours?: 12 | 720; evidence?: CandidateEvidence[]
 }, now = new Date()) {
   const result = await querySnapshot(config, query, now);
   if (!("groups" in result) || !result.groups) return result;
   const rules = query.rules ?? candidateDefaults;
+  const evidence = new Map(query.evidence?.map(row => [row.productId, row]));
+  if (evidence.size !== (query.evidence?.length ?? 0)) return { ok: false, reason: "duplicate_evidence" };
+  const attributionHours = query.attributionHours ?? 720;
+  const attribution = result.metadata.attribution.find(report => report.kind === query.view);
+  const complete = attribution?.windows[attributionHours === 12 ? "hours12" : "hours720"].complete === true;
   return {
     ok: result.ok, view: query.view, metadata: result.metadata, nextOffset: result.nextOffset,
-    attributionComplete: result.attributionComplete, rules,
-    candidates: result.groups.map(group => ({
-      productId: group.itemKey ?? null, keyword: group.keyword ?? null, cost: group.cost,
-      clicks: group.clicks, orders720h: group.orders, sales720h: group.sales, roas720h: group.roasPercent,
-      observedCpc: group.avgCpc, configuredCpc: null,
-      availableUnits: null, marginPercent: null, priorityProduct: null, newProduct: null,
-      recommendation: classifyCandidate(group, result.attributionComplete === true, rules)
-    }))
+    attributionHours, attributionComplete: complete, rules,
+    candidates: result.groups.map(group => {
+      const stockAndMargin = evidence.get(group.itemKey ?? "");
+      const metrics = attributionHours === 12 ? group.secondaryWindow : group;
+      return {
+        productId: group.itemKey ?? null, keyword: group.keyword ?? null, cost: group.cost,
+        clicks: group.clicks, orders720h: group.orders, sales720h: group.sales, roas720h: group.roasPercent,
+        orders12h: group.secondaryWindow?.orders ?? null, sales12h: group.secondaryWindow?.sales ?? null,
+        roas12h: group.secondaryWindow?.roasPercent ?? null,
+        acosPercent: metrics ? withAcos(metrics, group.cost).acosPercent : null,
+        cvr: metrics?.cvr ?? null,
+        observedCpc: group.avgCpc, configuredCpc: null,
+        availableUnits: stockAndMargin?.availableUnits ?? null, marginPercent: stockAndMargin?.marginPercent ?? null,
+        priorityProduct: null, newProduct: null,
+        recommendation: metrics ? classifyCandidateWithEvidence({ ...group, ...metrics }, complete, rules, stockAndMargin)
+          : "insufficient_data"
+      };
+    })
   };
 }

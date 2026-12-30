@@ -6,7 +6,7 @@ import express from "express";
 import { once } from "node:events";
 import { FILES, PERIOD } from "./helpers/rpp-fixtures.js";
 import { prepareSnapshot, persistSnapshot, readSnapshot, SNAPSHOT_KINDS, type SnapshotInput } from "../src/rpp/snapshot.js";
-import { dataStatus, queryMorningSummary, querySettings, querySnapshot, snapshotConfig } from "../src/rpp/snapshot-access.js";
+import { dataStatus, queryMorningSummary, querySettings, querySnapshot, snapshotConfig, queryWeeklyAnalysis } from "../src/rpp/snapshot-access.js";
 import { uploadSnapshot } from "../local-tools/rpp-browser/upload.js";
 import { ingestSnapshot, mountSnapshotIngest, validIngestToken } from "../src/rpp/snapshot-ingest.js";
 
@@ -25,6 +25,32 @@ describe("RPP cloud snapshot (synthetic only)",()=>{
   beforeEach(async()=>{root=await mkdtemp(join(tmpdir(),"rpp-snapshot-"));});
   afterEach(async()=>{await rm(root,{recursive:true,force:true});});
   const config=()=>({root,shop});
+  it("compares only matching JST weeks and preserves missing metrics and immature windows", async () => {
+    const checkedAt = new Date("2026-11-29T06:00:00Z");
+    await persistSnapshot(root, capture(), shop, checkedAt);
+    const saveWeek = async (start: string, end: string) => {
+      const input = capture();
+      input.period = { start: "2026-11-" + start, end: "2026-11-" + end };
+      for (const kind of ["item_report", "keyword_report"] as const) {
+        input.files[kind].csvText = input.files[kind].csvText
+          .replace("2026-11-01 - 2026-11-28", input.period.start + " - " + input.period.end)
+          .replace("11月01日～2026年11月28日", "11月" + start + "日～2026年11月" + end + "日");
+      }
+      await persistSnapshot(root, input, shop, checkedAt);
+    };
+    await saveWeek("22", "28");
+    expect(await queryWeeklyAnalysis(config(), checkedAt)).toMatchObject({
+      previous: { status: "not_acquired", reports: null },
+      comparison: [{ delta: null }, { delta: null }]
+    });
+    await saveWeek("15", "21");
+    const result = await queryWeeklyAnalysis(config(), checkedAt);
+    expect(result.missingPeriods).toEqual([]);
+    expect(result.current.reports?.[0].totals).toMatchObject({
+      avgCpc: 100, acosPercent: null, secondaryWindow: { acosPercent: null }
+    });
+    expect(result.comparison?.[0].delta).toMatchObject({ observedCpc: 0, hours12: null, hours720: null });
+  });
   it("validates five files, both attribution windows and deterministic hashes",()=>{
     const input=capture();
     const a=prepareSnapshot(input,shop,now);

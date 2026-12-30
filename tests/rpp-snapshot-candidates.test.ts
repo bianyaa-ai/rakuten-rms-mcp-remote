@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { analyzeRppCsv } from "../src/rpp/analyze.js";
-import { candidateDefaults, classifyCandidate } from "../src/rpp/snapshot-candidates.js";
+import { candidateDefaults, classifyCandidate, classifyCandidateWithEvidence } from "../src/rpp/snapshot-candidates.js";
 import { FILES } from "./helpers/rpp-fixtures.js";
 
 const group = analyzeRppCsv({ csvText: FILES.item_report, format: "rpp_native",
@@ -19,4 +19,17 @@ it("applies a configurable threshold to reported ROAS", () => {
   const profitable = { ...group, cost: 100, orders: 1, sales: 950, roasPercent: 950 };
   expect(classifyCandidate(profitable, true, candidateDefaults)).toBe("maintain_or_review_increase");
   expect(classifyCandidate(profitable, true, { ...candidateDefaults, increase: 900 })).toBe("increase_candidate");
+});
+
+it("requires mature attribution, stock and positive contribution for expansion", () => {
+  const strong = { ...group, cost: 100, sales: 1500, orders: 2, roasPercent: 1500 };
+  const evidence = { productId: "a1", availableUnits: 20, marginPercent: 25 };
+  expect(classifyCandidateWithEvidence(strong, true, candidateDefaults))
+    .toBe("verify_stock_and_margin_before_increase");
+  expect(classifyCandidateWithEvidence(strong, true, candidateDefaults, evidence)).toBe("increase_candidate");
+  expect(classifyCandidateWithEvidence(strong, true, candidateDefaults, { ...evidence, availableUnits: 0 }))
+    .toBe("review_stockout_exclusion");
+  expect(classifyCandidateWithEvidence(strong, true, candidateDefaults, { ...evidence, marginPercent: 5 }))
+    .toBe("review_bid_reduction_below_break_even");
+  expect(classifyCandidateWithEvidence(strong, false, candidateDefaults, evidence)).toBe("attribution_pending");
 });

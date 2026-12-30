@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { snapshotConfig,dataStatus,querySnapshot,querySettings,queryCandidates,queryMorningSummary } from "./snapshot-access.js";
+import { snapshotConfig,dataStatus,querySnapshot,querySettings,queryCandidates,queryMorningSummary,queryWeeklyAnalysis } from "./snapshot-access.js";
 import { budgetWorkerStatus } from "./budget-bridge.js";
 import { candidateDefaults } from "./snapshot-candidates.js";
 const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:false};
@@ -15,10 +15,14 @@ async function respond(fn:(config:NonNullable<ReturnType<typeof snapshotConfig>>
   return {content:[{type:"text" as const,text:JSON.stringify(result)}]};
 }
 export const SNAPSHOT_TOOL_NAMES=["rpp_data_status","rpp_get_summary","rpp_get_item_performance",
-  "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions","rpp_get_candidates","rpp_get_morning_summary"] as const;
+  "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions","rpp_get_candidates","rpp_get_morning_summary","rpp_get_weekly_analysis"] as const;
 export function registerSnapshotTools(server:McpServer){
   server.registerTool("rpp_data_status",{description:"保存済みRPPの取得日時・対象期間・鮮度・欠損と予算Workerの最終ポーリング。楽天から再取得しない。",inputSchema:z.object({}),annotations},
     async()=>respond(async c=>({...await dataStatus(c),budgetWorker:budgetWorkerStatus()})));
+  server.registerTool("rpp_get_weekly_analysis",{
+    description:"「RPP分析」の入口。日本時間の昨日までの7日間とその前の7日間について、保存済み商品別・キーワード別のROAS・ACOS・実績CPC・CVR、12時間・720時間帰属、鮮度と欠損を一括取得する。RMSの再取得や設定変更は行わない。",
+    inputSchema:z.object({}),annotations
+  },async()=>respond(c=>queryWeeklyAnalysis(c)));
   server.registerTool("rpp_get_morning_summary",{
     description:"日本時間の昨日・直近7日・当月累計の保存済み商品別RPP実績、欠損、容量、予算Worker通信状況を一括確認。",
     inputSchema:z.object({}),annotations
@@ -33,8 +37,16 @@ export function registerSnapshotTools(server:McpServer){
     zeroOrderClicks:threshold.int().positive().default(candidateDefaults.zeroOrderClicks)
   }).refine(r=>r.increase>r.reviewIncrease && r.reviewIncrease>r.maintain && r.maintain>r.reviewDecrease);
   server.registerTool("rpp_get_candidates", {
-    description:"Saved RPP performance, 720-hour attribution. Product and keyword candidates are separate. Review stock, margin and merchandising before action.",
-    inputSchema:z.object({period,view:z.enum(["item_report","keyword_report"]).default("item_report"),rules:rules.optional(),...page}),annotations
+    description:"保存済みRPPの商品別・キーワード別の改善候補。既定は720時間帰属。12時間帰属を明示できる。在庫と広告費控除前の限界利益率を指定すると拡販候補の判定に反映する。設定変更なし。",
+    inputSchema:z.object({
+      period,view:z.enum(["item_report","keyword_report"]).default("item_report"),rules:rules.optional(),...page,
+      attributionHours:z.union([z.literal(12),z.literal(720)]).optional(),
+      evidence:z.array(z.strictObject({
+        productId:z.string().trim().min(1).max(200),
+        availableUnits:z.number().int().nonnegative().nullable(),
+        marginPercent:z.number().max(100).nullable()
+      })).max(2000).optional()
+    }),annotations
   }, async a=>respond(c=>queryCandidates(c,a)));
   for(const [name,view] of [["rpp_get_item_performance","item_report"],["rpp_get_keyword_performance","keyword_report"]] as const){
     server.registerTool(name,{description:"保存済みの完全一致期間の広告実績を分割取得。未取得期間の推計はしない。読み取り専用。",inputSchema:z.object({period,...page}),annotations},
