@@ -34,7 +34,7 @@
  *             [--kinds item_report,...] [--inventory-only] --out ./rpp-downloads --i-confirm-terms-checked
  */
 import { analyzeRppCsv } from "../../src/rpp/analyze.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -43,13 +43,17 @@ import { buildPlan, freshModeError, type BatchInput } from "./batch.js";
 import { freshPreflight, runFreshExports } from "./fresh.js";
 import { R_LOGIN_URL, shouldOpenLogin } from "./login.js";
 import { INSPECT_PAGES, inspectPreflight, runFormInspection, type FormInspectAdapter, type InspectPage, type RawForm } from "./inspect.js";
-import { classifyUrl, type PageName } from "./guards.js";
-import { preflight, runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
+import { classifyUrl, pageUrl, type PageName } from "./guards.js";
+import { checkStore, preflight, runHistoryDownload, type HistoryAdapter, type PageSnapshot } from "./history.js";
 import { captureManifest } from "./capture-manifest.js";
 import { ingestManifest } from "./manifest.js";
 import { INSPECT_JS, resolveJs, SNAPSHOT_JS } from "./snapshot-script.js";
 import { jstReportPeriod, snapshotFromCapture, SNAPSHOT_UPLOAD_LIMIT, uploadSnapshot, uploadToken } from "./upload.js";
 import { KINDS, type Kind } from "./verify.js";
+import { setTimeout as delay } from "node:timers/promises";
+import type { FreshOptions } from "./fresh.js";
+import { cacheDecision } from "./capture-cache.js";
+import { persistSnapshot } from "../../src/rpp/snapshot.js";
 
 const arg = (name: string): string | undefined => {
   const i = process.argv.indexOf(`--${name}`);
@@ -58,7 +62,7 @@ const arg = (name: string): string | undefined => {
 const flag = (name: string) => process.argv.includes(`--${name}`);
 const argAll = (name: string): string[] => process.argv.flatMap((v, i) => (v === `--${name}` && process.argv[i + 1] !== undefined ? [process.argv[i + 1]] : []));
 
-async function playwrightAdapter(profileDir: string, openLogin: boolean): Promise<{ adapter: HistoryAdapter & FormInspectAdapter; close: () => Promise<void> }> {
+async function playwrightAdapter(profileDir: string, openLogin: boolean) {
   const modName = "playwright-core"; // optional local dependency, resolved at runtime only
   let pw: any;
   try {
@@ -67,7 +71,7 @@ async function playwrightAdapter(profileDir: string, openLogin: boolean): Promis
     throw new Error("playwright-core が見つかりません。このディレクトリで `npm install` と `npx playwright-core install chromium` を実行してください。");
   }
   // Persistent profile dedicated to this tool; headed so the operator can log in; no CDP port.
-  const ctx = await pw.chromium.launchPersistentContext(profileDir, { headless: false, acceptDownloads: true });
+  const ctx = await pw.chromium.launchPersistentContext(profileDir, { headless: false, acceptDownloads: true, timeout: 20000 });
   let page = ctx.pages()[0] ?? (await ctx.newPage());
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   if (openLogin) {
@@ -132,7 +136,59 @@ async function playwrightAdapter(profileDir: string, openLogin: boolean): Promis
     askOperator: async (msg) => (await rl.question(`${msg} [y/N] `)).trim().toLowerCase() === "y",
     selectHistoryPage: () => selectTab("download")
   };
-  return { adapter, close: async () => { rl.close(); await ctx.close(); } };
+  const autoExport = async (shop: string, period: NonNullable<FreshOptions["reportPeriod"]>, kinds: Kind[]) => {
+    const verify = (name: PageName) => async () => {
+      const snapshot = await adapter.snapshot();
+      const where = classifyUrl(snapshot.url);
+      if (!where.ok || where.page !== name) throw new Error("rpp_page_or_login_required");
+      const store = checkStore(snapshot.controls, shop);
+      if (!store.ok) throw new Error(store.reason);
+    };
+    const open = async (name: PageName) => {
+      await page.goto(pageUrl(name), { waitUntil: "domcontentloaded", timeout: 15000 });
+      await verify(name)();
+    };
+    const click = (label: string) => page.getByRole("button", { name: label, exact: true }).click({ timeout: 10000 });
+    await open("download");
+    return {
+      request: async () => {
+        for (const kind of kinds) {
+          if (kind === "item_report" || kind === "keyword_report") {
+            await open("reports");
+            const item = kind === "item_report";
+            await page.locator(item ? "#rdReportTypeItem" : "#rdReportTypeKeyword").check();
+            await page.locator("#rdPeriodAll").check();
+            const dates = page.locator("#dpReportDateSelection input");
+            if (await dates.count() !== 2) throw new Error("report_dates_unrecognized");
+            for (const [index, date] of [period.start, period.end].entries()) {
+              await dates.nth(index).fill(date);
+              await dates.nth(index).press("Tab");
+            }
+            if (await dates.nth(0).inputValue() !== period.start || await dates.nth(1).inputValue() !== period.end ||
+                !(await page.locator("#cb12H").isChecked()) || !(await page.locator("#cb720H").isChecked()))
+              throw new Error("report_period_or_attribution_mismatch");
+            await click(item ? "全商品レポートダウンロード" : "全キーワードレポートダウンロード");
+          } else if (kind === "exclusion_list") {
+            await open("exclude");
+            await click("除外済み商品全件ダウンロード");
+          } else {
+            await open("items");
+            await click("全件ダウンロード");
+            await page.getByText(kind === "item_settings" ? "登録済み商品全件ダウンロード" :
+              "手動登録済みキーワード全件ダウンロード", { exact: true }).click({ timeout: 10000 });
+          }
+        }
+        await open("download");
+      },
+      refreshHistory: async () => { await verify("download")(); await click("更新"); },
+      wait: async () => { await delay(5000); }
+    };
+  };
+  return {
+    adapter, autoExport,
+    waitForBrowserClose: async () => { await new Promise<void>(resolve => ctx.once("close", resolve)); },
+    close: async () => { rl.close(); await ctx.close(); }
+  };
 }
 
 const saver = (out: string) => async (kind: Kind, text: string) => {
@@ -194,6 +250,13 @@ async function main() {
     return;
   }
   const profileDir = resolve(arg("profile") ?? join(homedir(), ".rpp-local-browser-profile"));
+  if (flag("prepare-session")) {
+    if (!flag("i-confirm-terms-checked") || send) throw new Error("session_preflight_failed");
+    const browser = await playwrightAdapter(profileDir, true);
+    try { await browser.waitForBrowserClose(); }
+    finally { await browser.close(); }
+    return;
+  }
   if (flag("inspect-report-form")) {
     // read-only, sanitized static labels of the exact RPP screens; no clicks, manual navigation
     const pages = (arg("inspect-pages") ?? "reports").split(",").map((x) => x.trim()) as InspectPage[];
@@ -217,7 +280,8 @@ async function main() {
     }
     return;
   }
-  const fresh = flag("fresh-exports");
+  const automatic = flag("auto-exports");
+  const fresh = automatic || flag("fresh-exports");
   if (fresh) {
     const err = freshModeError(plan, { inventoryOnly: flag("inventory-only"), navigationFlag: arg("navigation") ?? cfg?.navigation });
     if (err) throw new Error(err);
@@ -239,15 +303,40 @@ async function main() {
   const valid = fresh
     ? freshPreflight({ expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: termsOk, maxRunMinutes: maxRun ? Number(maxRun) : undefined }) === null
     : preflight({ expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, exactTimestamps: plan.exactTimestamps, navigation: plan.navigation, window: plan.window, termsConfirmed: termsOk, inventoryOnly: flag("inventory-only"), save: async () => "" }) === null;
-  const { adapter, close } = await playwrightAdapter(profileDir, shouldOpenLogin({
+  const cacheRoot = arg("cache-dir") ? resolve(arg("cache-dir")!) : undefined;
+  if (automatic) {
+    if (!valid || !plan.reportPeriod || !send || !cacheRoot || plan.kinds.length !== KINDS.length)
+      throw new Error("auto_exports_preflight_failed");
+    const decision = await cacheDecision({ manifest: arg("cache-manifest"), cacheRoot, shop: plan.shop,
+      period: plan.reportPeriod, refreshAttribution: flag("refresh-attribution") });
+    if (!flag("confirmed-worker-job") && !decision.acquire) {
+      console.log(JSON.stringify({ ok: true, source: "cache", reason: decision.reason }));
+      return;
+    }
+  }
+  const { adapter, autoExport, close } = await playwrightAdapter(profileDir, !automatic && shouldOpenLogin({
     mode: fresh ? "fresh" : "history", navigation: fresh ? "manual" : plan.navigation, inventoryOnly: flag("inventory-only"),
     termsConfirmed: termsOk, optOut: flag("no-open-login"), valid
   }));
   try {
+    const automation = automatic ? await autoExport(plan.shop, plan.reportPeriod!, plan.kinds) : undefined;
+    const pending = automation && cacheRoot
+      ? join(cacheRoot, `pending-${plan.reportPeriod!.start}-${plan.reportPeriod!.end}`) : undefined;
     const result = fresh
       ? await runFreshExports(adapter, {
           expectedShop: plan.shop, kinds: plan.kinds, reportPeriod: plan.reportPeriod, termsConfirmed: flag("i-confirm-terms-checked"),
-          maxRunMinutes: maxRun ? Number(maxRun) : undefined, save
+          maxRunMinutes: maxRun ? Number(maxRun) : undefined, save,
+          autoExport: automation && pending && cacheRoot ? {
+            ...automation, request: async () => {
+              await mkdir(cacheRoot, { recursive: true });
+              try { await writeFile(pending, "", { flag: "wx", mode: 0o600 }); }
+              catch (error) {
+                if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("capture_already_pending");
+                throw error;
+              }
+              await automation.request();
+            }
+          } : undefined
         })
       : await runHistoryDownload(adapter, {
       expectedShop: plan.shop,
@@ -267,7 +356,12 @@ async function main() {
         return;
       }
       const input = snapshotFromCapture(result, plan.shop, plan.reportPeriod, captured, new Date());
-      console.log(JSON.stringify(await uploadSnapshot(input, token)));
+      const receipt = await uploadSnapshot(input, token);
+      if (pending && cacheRoot) {
+        await persistSnapshot(cacheRoot, input, plan.shop);
+        await unlink(pending);
+      }
+      console.log(JSON.stringify(receipt));
       return;
     }
     if (result.ok) {
@@ -281,6 +375,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : "error");
+  const reason = e instanceof Error ? e.message : "error";
+  console.error(flag("auto-exports") && !/^[a-z0-9_:]+$/.test(reason)
+    ? "auto_exports_browser_or_storage_failure" : reason);
   process.exitCode = 1;
 });

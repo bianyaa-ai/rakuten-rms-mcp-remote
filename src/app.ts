@@ -5,6 +5,7 @@ import { mountRppDashboard } from "./rpp/dashboard.js";
 import { mountPointBridge } from './store-point/bridge.js';
 import { mountBudgetBridge } from './rpp/budget-bridge.js';
 import { mountSnapshotIngest } from './rpp/snapshot-ingest.js';
+import { mountCaptureBridge } from './rpp/capture-bridge.js';
 import {
   hostHeaderValidation,
   getOAuthProtectedResourceMetadataUrl,
@@ -113,6 +114,7 @@ export function buildApp(importConfig?: () => SnapshotConfig | null) {
   app.post('/oauth/token', (req, res) => tokenEndpoint(req, res, importConfig?.()?.root));
 
   mountSnapshotIngest(app);
+  mountCaptureBridge(app);
   mountRppDashboard(app);
   mountBudgetBridge(app);
   mountPointBridge(app);

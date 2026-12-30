@@ -91,6 +91,24 @@ const BASE = () => snap(OLD);
 const AFTER = () => snap([...NEW(), ...OLD]);
 
 describe('--fresh-exports: baseline vs new rows', () => {
+  it('automatically requests once and refreshes only the history until all files are ready', async () => {
+    let requests = 0;
+    let refreshes = 0;
+    const pending = snap([rowFor('item_report', NEW_TS.item_report, '待機中'), ...OLD]);
+    const { r, calls } = await run([BASE(), pending, AFTER()], {
+      autoExport: {
+        request: async () => { requests++; },
+        refreshHistory: async () => { refreshes++; },
+        wait: async () => {}
+      }
+    });
+    expect(r.ok).toBe(true);
+    expect(requests).toBe(1);
+    expect(refreshes).toBe(1);
+    expect(calls.asks).toBe(0);
+    expect(calls.click.map(call => call.kind)).toEqual([...KINDS]);
+  });
+
   it('downloads the one new row per kind, serially, with exactly two asks and no navigation', async () => {
     const { r, calls, saved } = await run([BASE(), AFTER()]);
     expect(r.ok).toBe(true);

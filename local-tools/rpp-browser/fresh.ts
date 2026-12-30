@@ -29,6 +29,11 @@ export interface FreshOptions {
   now?: () => number;
   tzOffsetMinutes?: number;
   timeoutMs?: number;
+  autoExport?: {
+    request: () => Promise<void>;
+    refreshHistory: () => Promise<void>;
+    wait: () => Promise<void>;
+  };
 }
 
 const GRACE_MS = 5 * 60_000; // local clock vs page clock
@@ -156,7 +161,7 @@ export async function runFreshExports(a: HistoryAdapter, o: FreshOptions): Promi
   if (!a.selectHistoryPage) return stop("preflight", "manual_mode_unsupported", "このアダプターは手動ナビゲーションに対応していません");
 
   // ask 1: login + open the history; baseline
-  if (!(await a.askOperator("ブラウザで通常どおりRMSにログインし、対象店舗のダウンロード履歴画面(/rpp/download)を開いたまま、続行してよければ y を入力してください（開いているタブは1つだけ）。この時点の履歴を基準として記録します。")))
+  if (!o.autoExport && !(await a.askOperator("ブラウザで通常どおりRMSにログインし、対象店舗のダウンロード履歴画面(/rpp/download)を開いたまま、続行してよければ y を入力してください（開いているタブは1つだけ）。この時点の履歴を基準として記録します。")))
     return stop("login", "operator_declined", "運用者が続行を選びませんでした");
   const sel1 = await a.selectHistoryPage();
   if (!sel1.ok) return stop("baseline", sel1.reason, sel1.detail);
@@ -172,14 +177,15 @@ export async function runFreshExports(a: HistoryAdapter, o: FreshOptions): Promi
 
   // ask 2: the operator requests every export by hand, returns to the same history tab, confirms (no new login)
   const period = o.reportPeriod ? `（レポートの集計期間: ${o.reportPeriod.start} 〜 ${o.reportPeriod.end}）` : "";
-  if (!(await a.askOperator(`基準を記録しました。RMSの通常の画面で、次のエクスポートを1件ずつ手動で依頼してください: ${o.kinds.join(", ")}${period}。すべて完了したら履歴画面(/rpp/download)のタブに戻り、再読み込みして完了表示を確認してから y を入力してください。`)))
+  if (o.autoExport) await o.autoExport.request();
+  else if (!(await a.askOperator(`基準を記録しました。RMSの通常の画面で、次のエクスポートを1件ずつ手動で依頼してください: ${o.kinds.join(", ")}${period}。すべて完了したら履歴画面(/rpp/download)のタブに戻り、再読み込みして完了表示を確認してから y を入力してください。`)))
     return stop("requests", "operator_declined", "運用者が続行を選びませんでした");
   const confirmAt = now();
   if (confirmAt - baselineAt > maxRun * 60_000) return stop("requests", "run_window_exceeded", `基準の記録から ${maxRun} 分を超えました。最初からやり直してください`);
   const sel2 = await a.selectHistoryPage();
   if (!sel2.ok) return stop("requests", sel2.reason, sel2.detail);
   const lower = baselineAt - GRACE_MS;
-  const upper = confirmAt + GRACE_MS;
+  const upper = o.autoExport ? baselineAt + maxRun * 60_000 : confirmAt + GRACE_MS;
   const check = (snap: PageSnapshot, kinds: Kind[]): { ok: false; reason: string; detail: string } | { ok: true; found: Map<Kind, FoundNew> } => {
     const pg = checkHistoryPage(snap, o.expectedShop);
     if (!pg.ok) return pg;
@@ -187,7 +193,17 @@ export async function runFreshExports(a: HistoryAdapter, o: FreshOptions): Promi
     if (pag) return pag;
     return { ok: true, found: new Map(kinds.map((k) => [k, findNew(pg.table, pg.tableIdx, k, base.baseline, o, lower, upper)])) };
   };
-  const first = check(await a.snapshot(), o.kinds);
+  let first = check(await a.snapshot(), o.kinds);
+  // Only refresh the history. Never send an additional generation request.
+  for (let attempt = 0; o.autoExport && attempt < 12 && now() < upper && first.ok; attempt++) {
+    const pending = [...first.found.values()].map(result => result.outcome)
+      .filter(outcome => !outcome.ok);
+    if (!pending.length || pending.some(outcome =>
+      outcome.reason !== "no_new_row" && outcome.reason !== "new_row_not_ready")) break;
+    await o.autoExport.wait();
+    await o.autoExport.refreshHistory();
+    first = check(await a.snapshot(), o.kinds);
+  }
   if (!first.ok) return stop("history", first.reason, first.detail);
   const inventory: KindInventory[] = o.kinds.map((k) => ({ kind: k, candidates: first.found.get(k)!.candidates }));
   for (const k of o.kinds) {

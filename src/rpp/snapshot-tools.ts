@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 import { snapshotConfig,dataStatus,querySnapshot,querySettings,queryCandidates,queryMorningSummary,queryWeeklyAnalysis } from "./snapshot-access.js";
 import { budgetWorkerStatus } from "./budget-bridge.js";
 import { candidateDefaults } from "./snapshot-candidates.js";
+import { requestCapture } from "./capture-bridge.js";
 const annotations={readOnlyHint:true,destructiveHint:false,openWorldHint:false};
 const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const period=z.object({start:day,end:day});
@@ -14,13 +15,22 @@ async function respond(fn:(config:NonNullable<ReturnType<typeof snapshotConfig>>
   catch {result={ok:false,reason:"snapshot_unavailable"};}
   return {content:[{type:"text" as const,text:JSON.stringify(result)}]};
 }
-export const SNAPSHOT_TOOL_NAMES=["rpp_data_status","rpp_get_summary","rpp_get_item_performance",
+export const SNAPSHOT_TOOL_NAMES=["rpp_refresh_weekly_data","rpp_data_status","rpp_get_summary","rpp_get_item_performance",
   "rpp_get_keyword_performance","rpp_get_item_settings","rpp_get_keyword_settings","rpp_get_exclusions","rpp_get_candidates","rpp_get_morning_summary","rpp_get_weekly_analysis"] as const;
 export function registerSnapshotTools(server:McpServer){
+  server.registerTool("rpp_refresh_weekly_data",{
+    description:"RPP分析で週次キャッシュが不足・古い場合にWindowsワーカーへCSV取得を依頼する。statusで進捗を確認。広告設定・CPC・予算の変更は行わない。",
+    inputSchema:z.object({
+      action:z.enum(["request","status"]).default("request"),
+      purpose:z.enum(["freshness","attribution"]).default("freshness"),
+      retry:z.boolean().default(false)
+    }),
+    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:true}
+  },async a=>respond(c=>requestCapture(c,a)));
   server.registerTool("rpp_data_status",{description:"保存済みRPPの取得日時・対象期間・鮮度・欠損と予算Workerの最終ポーリング。楽天から再取得しない。",inputSchema:z.object({}),annotations},
     async()=>respond(async c=>({...await dataStatus(c),budgetWorker:budgetWorkerStatus()})));
   server.registerTool("rpp_get_weekly_analysis",{
-    description:"「RPP分析」の入口。日本時間の昨日までの7日間とその前の7日間について、保存済み商品別・キーワード別のROAS・ACOS・実績CPC・CVR、12時間・720時間帰属、鮮度と欠損を一括取得する。RMSの再取得や設定変更は行わない。",
+    description:"「RPP分析」の入口。昨日までの7日間とその前の7日間（JST）の保存済み実績・鮮度・欠損を読み取る。直近週が古いか、どちらかの週が欠損なら rpp_refresh_weekly_data で取得を依頼し、statusで成功を確認してから再読込する。新鮮ならキャッシュを利用し、rpp_get_candidates で候補を確認する。広告設定は変更しない。",
     inputSchema:z.object({}),annotations
   },async()=>respond(c=>queryWeeklyAnalysis(c)));
   server.registerTool("rpp_get_morning_summary",{

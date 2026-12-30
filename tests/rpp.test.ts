@@ -150,7 +150,7 @@ describe('RPP tools on /mcp', () => {
     return spy;
   };
 
-  it('tools/list registers the RPP tools as read-only and no RPP write tools', async () => {
+  it('tools/list marks analytics read-only and the capture queue non-destructive', async () => {
     await withServer(async (rpc) => {
       const tools = (await rpc('tools/list')).tools ?? [];
       const names = tools.map((t) => t.name);
@@ -160,7 +160,7 @@ describe('RPP tools on /mcp', () => {
       for (const n of [...RPP_TOOL_NAMES, ...SNAPSHOT_TOOL_NAMES]) {
         expect(names).toContain(n);
         expect(tools.find((t) => t.name === n)!.annotations).toMatchObject({
-          readOnlyHint: true,
+          readOnlyHint: n !== 'rpp_refresh_weekly_data',
           destructiveHint: false,
         });
       }
