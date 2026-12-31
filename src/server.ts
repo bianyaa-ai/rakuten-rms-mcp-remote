@@ -11,8 +11,8 @@ import { ensureRetryPatchApplied } from './core-patch.js';
 import { guardDangerousTools } from './dangerous.js';
 import { registerContentsTools } from './contents/index.js';
 import { registerRppTools } from './rpp/index.js';
-import { registerProductSalesQuantityTool } from './product-sales-quantity.js';
-import { registerInventoryFixTools } from './inventory-fix.js';
+import { registerProductSalesQuantityTool, registerProductSalesSnapshotJsonTool } from './product-sales-quantity.js';
+import { registerInventoryFixTools, registerInventoryJsonTool } from './inventory-fix.js';
 
 /**
  * The single McpServer for /mcp: existing RMS tools from the core package
@@ -28,6 +28,7 @@ export function createUnifiedServer() {
   const server = createRmsServer();
   guardDangerousTools(server);
   registerInventoryFixTools(server);
+  registerInventoryJsonTool(server);
   registerContentsTools(server);
   registerRppTools(server); // local, read-only RPP CSV analysis (no Rakuten calls)
   registerSnapshotTools(server);
@@ -39,5 +40,6 @@ export function createUnifiedServer() {
   registerBulkPriceTools(server);
   registerPointTools(server);
   registerProductSalesQuantityTool(server);
+  registerProductSalesSnapshotJsonTool(server);
   return server;
 }

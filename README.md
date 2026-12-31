@@ -223,6 +223,14 @@ npm test
 npm run build
 ```
 
+売上連携の依存追加不要なソース契約チェック（Node.js 20以上）:
+
+```bash
+npm run test:sales-contract
+```
+
+このチェックはソース構造の静的検査のみです。型検査・ビルド・SQLite統合テスト・RMS接続の代わりにはなりません。
+
 ---
 
 ## License

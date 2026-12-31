@@ -185,3 +185,47 @@ export function registerInventoryFixTools(server: McpServer): void {
     }
   });
 }
+
+export function registerInventoryJsonTool(server: McpServer): void {
+  server.registerTool(
+    'rms_get_inventory_snapshot_json',
+    {
+      title: 'Inventory snapshot JSON (read-only)',
+      description: '承認済みの商品管理番号1〜100件のSKU在庫を読み取り専用で取得し、ダッシュボード連携用のJSON集計だけを返す。注文情報・購入者情報を含まない。取得エラーを欠品として扱わず、complete=falseで返す。',
+      inputSchema: z.object({
+        item_urls: z.array(z.string().min(1)).min(1).max(MAX_PRODUCTS)
+          .refine(numbers => new Set(numbers).size === numbers.length, '商品管理番号の重複は指定できません')
+          .describe('承認済みRMS商品管理番号の完全一致リスト。最大100件。'),
+      }),
+    },
+    async ({ item_urls }) => {
+      try {
+        const { item, inventory } = createInventoryApis();
+        const data = await resolveInventory(item_urls, {
+          bulkGetProducts: numbers => item.bulkGet(numbers),
+          getProduct: number => item.get(number),
+          bulkGetInventory: pairs => inventory.bulkGet(pairs),
+        });
+        const rows = data.rows.map(row => ({
+          manageNumber: row.manageNumber,
+          variantId: row.variantId,
+          quantity: row.quantity,
+          updated: row.updated,
+          status: row.status,
+        }));
+        const snapshot = {
+          source: 'rakuten-rms',
+          shop: 'IWISS TOOLS',
+          definitionId: 'rms-inventory-v1',
+          fetchedAt: new Date().toISOString(),
+          complete: data.summary.complete,
+          summary: data.summary,
+          rows,
+        };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(snapshot) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: 'text' as const, text: '在庫スナップショット取得エラー。部分データは出力していません。対象商品と取得状態を確認してください。' }] };
+      }
+    },
+  );
+}

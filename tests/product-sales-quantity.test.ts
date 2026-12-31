@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { aggregateProductSales } from '../src/product-sales-quantity.js';
+import { aggregateProductSales, registerProductSalesSnapshotJsonTool } from '../src/product-sales-quantity.js';
 
 const dates = {start_date:'2026-11-21',end_date:'2026-12-21'};
 const item = (manageNumber:string, units:number, priceTaxIncl:number) => ({manageNumber,units,priceTaxIncl});
@@ -10,6 +10,19 @@ function fake(rows:ReturnType<typeof row>[], ids=rows.map(r=>r.orderNumber)) {
     get:vi.fn(async(numbers:string[])=>({OrderModelList:rows.filter(r=>numbers.includes(r.orderNumber))})),
   };
 }
+describe('rms_get_product_sales_snapshot_json registration',()=>{
+  it('registers a bounded aggregate-only JSON tool without calling RMS',()=>{
+    const registerTool=vi.fn();
+    registerProductSalesSnapshotJsonTool({registerTool} as never);
+    expect(registerTool).toHaveBeenCalledTimes(1);
+    expect(registerTool.mock.calls[0][0]).toBe('rms_get_product_sales_snapshot_json');
+    expect(registerTool.mock.calls[0][1].description).toContain('読み取り専用');
+    expect(registerTool.mock.calls[0][1].description).toContain('注文番号');
+    const schema=registerTool.mock.calls[0][1].inputSchema;
+    expect(schema.safeParse({manage_numbers:['SKU-1','SKU-1'],start_date:'2026-12-01',end_date:'2026-12-02'}).success).toBe(false);
+    expect(schema.safeParse({manage_numbers:['SKU-1'],start_date:'2026-12-01',end_date:'2026-12-02'}).success).toBe(true);
+  });
+});
 describe('aggregateProductSales',()=>{
   it('maintains legacy single result and adds tax-inclusive amount',async()=>{
     const api=fake([row('1',[item('a',2,2180),item('b',1,300)])]);

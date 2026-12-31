@@ -15,7 +15,8 @@
     "dev": "tsc --watch",
     "test": "vitest run",
     "postinstall": "patch-package",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test:sales-contract": "node --test tests/dashboard-sales-source-contract.node.mjs"
   },
   "engines": {
     "node": ">=20"
